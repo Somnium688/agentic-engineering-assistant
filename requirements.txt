@@ -1,0 +1,10 @@
+langgraph>=0.2.0
+openai
+python-dotenv
+streamlit
+chromadb
+langchain
+langchain-community
+langchain-chroma
+langchain-huggingface
+sentence-transformers

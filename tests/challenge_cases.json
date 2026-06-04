@@ -1,0 +1,160 @@
+[
+  {
+    "id": "challenge_001_fuzzy_startup",
+    "category": "模糊项目启动问题",
+    "question": "项目怎么跑不起来？我不确定应该先看哪里。",
+    "expected_task_type": "项目启动问题",
+    "expected_context_enough": true,
+    "expected_missing_entities": [],
+    "expected_tools": ["scan_project", "retrieve_context"],
+    "expected_matched_files": ["README.md", "requirements.txt"],
+    "expected_answer_keywords": ["启动", "README", "requirements"]
+  },
+  {
+    "id": "challenge_002_fuzzy_key_error",
+    "category": "模糊环境问题",
+    "question": "我配了 key 但还是报错，可能是什么问题？",
+    "expected_task_type": "环境变量 / API Key 配置问题",
+    "expected_context_enough": true,
+    "expected_missing_entities": [],
+    "expected_tools": ["search_env_config", "search_knowledge_base"],
+    "expected_matched_files": [".env.example"],
+    "expected_answer_keywords": ["key", ".env", "环境变量"]
+  },
+  {
+    "id": "challenge_003_installed_but_import_failed",
+    "category": "依赖已安装但 import 失败",
+    "question": "我明明安装了依赖，但 import 还是失败，应该怎么排查？",
+    "expected_task_type": "依赖安装问题",
+    "expected_context_enough": true,
+    "expected_missing_entities": [],
+    "expected_tools": ["search_imports", "search_knowledge_base"],
+    "expected_matched_files": ["requirements.txt"],
+    "expected_answer_keywords": ["import", "pip", "解释器"]
+  },
+  {
+    "id": "challenge_004_readme_runtime_mismatch",
+    "category": "README 说明和实际运行不一致",
+    "question": "README 里写的运行方式和我实际执行好像不一致，应该怎么核对？",
+    "expected_task_type": "文档问答",
+    "expected_context_enough": true,
+    "expected_missing_entities": [],
+    "expected_tools": ["retrieve_context"],
+    "expected_matched_files": ["README.md"],
+    "expected_answer_keywords": ["README", "运行方式", "src.main"]
+  },
+  {
+    "id": "challenge_005_missing_docker_ambiguous",
+    "category": "Docker / config 文件缺失",
+    "question": "我想用 Docker 跑这个项目，但好像没有 compose 配置，怎么判断？",
+    "expected_task_type": "通用工程问题分析",
+    "expected_context_enough": false,
+    "expected_missing_entities": [],
+    "expected_tools": ["retrieve_context", "search_vector_knowledge_base"],
+    "expected_matched_files": [],
+    "expected_answer_keywords": ["Docker", "compose", "证据"]
+  },
+  {
+    "id": "challenge_006_missing_config_ambiguous",
+    "category": "Docker / config 文件缺失",
+    "question": "配置文件是不是缺了？我找不到 yaml 配置。",
+    "expected_task_type": "通用工程问题分析",
+    "expected_context_enough": false,
+    "expected_missing_entities": [],
+    "expected_tools": ["retrieve_context", "search_vector_knowledge_base"],
+    "expected_matched_files": [],
+    "expected_answer_keywords": ["配置", "yaml", "证据不足"]
+  },
+  {
+    "id": "challenge_007_wifi_80211b",
+    "category": "Chroma 向量知识库问题",
+    "question": "802.11b 那个问题大概应该从哪些资料里找线索？",
+    "expected_task_type": "通用工程问题分析",
+    "expected_context_enough": true,
+    "expected_missing_entities": [],
+    "expected_tools": ["search_vector_knowledge_base"],
+    "expected_vector_tools": ["search_vector_knowledge_base"],
+    "expected_matched_files": [],
+    "expected_answer_keywords": ["802.11b", "向量"]
+  },
+  {
+    "id": "challenge_008_wifi_sbx",
+    "category": "Chroma 向量知识库问题",
+    "question": "wifi.sbx 相关内容能从向量库里查到什么？",
+    "expected_task_type": "通用工程问题分析",
+    "expected_context_enough": true,
+    "expected_missing_entities": [],
+    "expected_tools": ["search_vector_knowledge_base"],
+    "expected_vector_tools": ["search_vector_knowledge_base"],
+    "expected_matched_files": [],
+    "expected_answer_keywords": ["wifi.sbx", "向量"]
+  },
+  {
+    "id": "challenge_009_sb3500",
+    "category": "Chroma 向量知识库问题",
+    "question": "SB3500 这个词相关的工程资料在哪里能找到？",
+    "expected_task_type": "通用工程问题分析",
+    "expected_context_enough": true,
+    "expected_missing_entities": [],
+    "expected_tools": ["search_vector_knowledge_base"],
+    "expected_vector_tools": ["search_vector_knowledge_base"],
+    "expected_matched_files": [],
+    "expected_answer_keywords": ["SB3500", "资料"]
+  },
+  {
+    "id": "challenge_010_first_rag_relation",
+    "category": "第一个 RAG 项目关系问题",
+    "question": "这个 Agent 项目和第一个 RAG 项目之间是什么关系？",
+    "expected_task_type": "通用工程问题分析",
+    "expected_context_enough": true,
+    "expected_missing_entities": [],
+    "expected_tools": ["retrieve_context", "search_vector_knowledge_base"],
+    "expected_matched_files": [],
+    "expected_answer_keywords": ["RAG", "Chroma", "Agent"]
+  },
+  {
+    "id": "challenge_011_trace_explain",
+    "category": "工具调用轨迹解释问题",
+    "question": "页面里的 tool_history、matched_files、query_history 分别说明了什么？",
+    "expected_task_type": "通用工程问题分析",
+    "expected_context_enough": true,
+    "expected_missing_entities": [],
+    "expected_tools": ["retrieve_context", "search_vector_knowledge_base"],
+    "expected_matched_files": [],
+    "expected_answer_keywords": ["tool_history", "matched_files", "query_history"]
+  },
+  {
+    "id": "challenge_012_context_not_enough",
+    "category": "上下文不足判断",
+    "question": "如果 Agent 证据不够，它怎么知道不能继续编？",
+    "expected_task_type": "通用工程问题分析",
+    "expected_context_enough": true,
+    "expected_missing_entities": [],
+    "expected_tools": ["retrieve_context", "search_vector_knowledge_base"],
+    "expected_matched_files": [],
+    "expected_answer_keywords": ["context_enough", "missing_entities", "证据"]
+  },
+  {
+    "id": "challenge_013_prompt_evidence",
+    "category": "LLM 证据约束",
+    "question": "LLM 是怎么被约束只能基于证据回答的？",
+    "expected_task_type": "通用工程问题分析",
+    "expected_context_enough": true,
+    "expected_missing_entities": [],
+    "expected_tools": ["retrieve_context", "search_vector_knowledge_base"],
+    "expected_matched_files": [],
+    "expected_answer_keywords": ["LLM", "证据", "Prompt"]
+  },
+  {
+    "id": "challenge_014_simulation_fuzzy",
+    "category": "Chroma 向量知识库问题",
+    "question": "仿真相关资料有点乱，怎么通过这个 Agent 找线索？",
+    "expected_task_type": "通用工程问题分析",
+    "expected_context_enough": true,
+    "expected_missing_entities": [],
+    "expected_tools": ["search_vector_knowledge_base"],
+    "expected_vector_tools": ["search_vector_knowledge_base"],
+    "expected_matched_files": [],
+    "expected_answer_keywords": ["仿真", "Agent"]
+  }
+]
