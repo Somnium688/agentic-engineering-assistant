@@ -1,85 +1,51 @@
-# 面试问答笔记
+# 面试问答
 
-## 为什么选择 LangGraph？
+## 1. 为什么用 LangGraph？
 
-因为这个项目不是单轮问答，而是有明确状态流转、条件分支和多工具调用。LangGraph 的 StateGraph 很适合表达“先判断任务，再选择工具，再判断上下文是否足够，必要时重试”的 Agent 流程。
+因为这个项目需要多步骤、多工具、可路由的 Agent 流程。用户问题进来后，系统可能需要先扫描项目，再搜索源码，再读取文件，再检索知识库，最后才能回答。LangGraph 可以把这些步骤建模为节点，把判断逻辑建模为条件边，把中间结果保存在 State 中，比单次 LLM 调用或简单 Chain 更可控。
 
-## StateGraph 的 State 保存什么？
+## 2. State 中保存什么？
 
-State 保存 Agent 执行过程中的共享信息，包括：
+State 保存用户问题、历史消息、项目扫描结果、源码搜索结果、文件读取结果、本地知识库检索结果、Chroma 检索结果、`context_enough`、`missing_entities`、最终回答和报告相关信息。这样每个节点都能看到已有证据，并决定下一步是否还需要补充上下文。
 
-- 用户问题 `user_question`
-- 任务类型 `task_type`
-- 项目检索上下文 `retrieved_context`
-- 知识库上下文 `knowledge_context`
-- 工具调用历史 `tool_history`
-- 命中文件 `matched_files`
-- 查询历史 `query_history`
-- 缺失实体 `missing_entities`
-- 上下文是否足够 `context_enough`
-- 最终回答 `final_answer`
+## 3. 工具节点如何设计？
 
-## add_conditional_edges 起什么作用？
+工具节点按工程能力拆分。项目扫描节点获取目录结构和模块分布；源码搜索节点根据关键词定位相关文件；文件读取节点读取具体文件内容作为证据；本地知识库节点检索项目说明和经验材料；Chroma 检索节点读取第一个 RAG 项目的外部向量库；生成节点基于证据生成回答和 Markdown 报告。
 
-`add_conditional_edges` 用来根据当前 State 动态决定下一步节点。例如 `route_tools` 根据 `task_type` 决定进入 `scan_project`、`search_imports`、`search_env_config` 或 `read_source_files`。`judge_context_enough` 后也通过条件边决定进入分析还是 query rewrite。
+这样的设计让工具负责事实收集，LLM 负责表达和总结。
 
-## 工具调用是怎么设计的？
+## 4. 条件边如何路由？
 
-工具分成项目证据工具和知识库工具：
+条件边根据 State 做判断。如果项目结构不足，就走扫描；如果需要代码证据，就走搜索和读取；如果需要背景知识，就走本地知识库或 Chroma；如果 `context_enough` 为真，就进入最终生成；如果仍存在 `missing_entities`，则继续补充上下文或在最终回答中明确说明限制。
 
-- 项目证据工具负责读取当前项目真实文件。
-- 知识库工具负责提供经验性建议。
+## 5. 如何避免 Agent 胡编？
 
-所有工具节点都会把结果写入 State，便于后续判断和页面展示。
+主要靠两层机制。第一是 `context_enough`，它要求 Agent 判断现有上下文是否足够回答，证据不足时不直接生成最终结论。第二是 `missing_entities`，它记录问题中没有被证据覆盖的关键实体，最终回答必须受这些缺失信息约束，不能把推测写成确定事实。
 
-## search_code_files、read_text_file、scan_project_tree、search_knowledge_base 分别负责什么？
+## 6. Chroma 向量库如何接入？
 
-- `scan_project_tree`：扫描当前项目目录结构。
-- `search_code_files`：在项目文本文件中搜索关键词，返回文件路径、行号和命中行。
-- `read_text_file`：安全读取项目目录内的指定文本文件。
-- `search_knowledge_base`：在本地知识库 Markdown/TXT 文件中做关键词检索。
+Chroma 向量库由第一个 RAG 项目构建。当前 Agent 项目通过 `.env` 中的 `VECTOR_RAG_CHROMA_DIR=../rag_agent_knowledge_assistant/data/chroma` 读取外部持久化目录，通过 `VECTOR_RAG_COLLECTION_NAME=knowledge_base` 指定集合。这样当前 Agent 不负责重复构建知识库，而是把外部向量库作为可选工具接入工作流。
 
-## 如何判断上下文是否足够？
+## 7. 为什么区分 regression 和 challenge？
 
-`judge_context_enough` 会检查：
+regression 用于验证核心能力不退化，例如项目扫描、源码搜索、文件读取、检索和报告保存。challenge 用于测试更复杂或更模糊的问题，例如边界问题、上下文不足、多工具协作和防胡编能力。二者分开后，既能保证稳定性，也能衡量 Agent 的能力上限。
 
-- 是否有命中文件。
-- 检索上下文是否为空。
-- 是否出现“未找到”“文件不存在”等失败提示。
-- 用户明确提到的关键实体是否都被命中。
-- 是否达到最大重试次数。
+## 8. 如何证明 Agent 效果？
 
-## missing_entities 如何避免胡编？
+可以从三方面证明：第一，展示工具链路，说明回答前调用了哪些工具以及证据来自哪里；第二，展示评估结果，regression 约 25 条、challenge 约 14 条，目前通过率均约 90% 以上；第三，展示历史记录和 Markdown 报告，说明回答过程可回看、可复盘、可展示。具体评估结果以本地运行 `python -m tests.eval_agent --mode all` 为准。
 
-如果用户提到 `docker-compose.yml`，但项目中没有该文件，系统会把它记录到 `missing_entities`。后续 Prompt 会要求 LLM 必须说明该文件未找到，不能假装分析了它的内容。
+## 9. 项目和第一个 RAG 项目有什么关系？
 
-## query rewrite 为什么需要？
+第一个 RAG 项目是知识库构建项目，负责文档处理、切分、embedding 和 Chroma 持久化。当前项目是 Agent 应用项目，负责 LangGraph 编排、工具调用、防胡编、页面交互、历史记录、报告生成和评估。两个项目通过 Chroma 目录连接，但当前 Agent 可以独立运行。
 
-第一次检索可能关键词不准确。query rewrite 会根据任务类型生成更合适的关键词，比如依赖问题会补充 `requirements`、`import`、`ModuleNotFoundError`，环境变量问题会补充 `.env`、`API_KEY`、`load_dotenv`。
+## 10. 没有外部 Chroma 时还能运行吗？
 
-## LLM Prompt 如何约束只基于证据回答？
+可以。没有外部 Chroma 时，Agent 仍可使用项目扫描、源码搜索、文件读取、本地知识库和 LLM 报告生成。只是涉及外部知识库增强的问题时，回答会受到可用上下文限制。
 
-Prompt 会明确提供：
+## 11. 这个项目最能体现什么能力？
 
-- 当前项目文件证据
-- 知识库经验建议
-- 命中文件
-- 缺失实体
-- 上下文是否足够
+它体现了 Agent 工程化能力：不是只会调模型，而是会设计 State、工具节点、条件边、检索接入、防胡编机制、评估体系和可展示页面。它也体现了把 RAG 项目升级为可交互工程助手的完整实践。
 
-同时要求模型不能编造不存在的文件、日志或配置。如果 `missing_entities` 不为空，必须输出证据不足说明。
+## 12. 面试中如何用 1 分钟介绍？
 
-## 自动评估脚本测了什么？
-
-评估脚本检查流程正确性，而不是大模型文案是否完美。它检查：
-
-- 任务类型是否正确
-- 上下文是否足够
-- 缺失实体是否正确
-- 工具调用是否合理
-- 命中文件是否符合预期
-- 最终回答是否包含关键字
-
-## 这个项目和第一个 RAG 项目有什么关系？
-
-第一个 RAG 项目侧重知识库构建和向量检索。本项目先用关键词版本地知识库检索实现 Agent 工具能力，后续可以把 `search_knowledge_base` 替换为第一个项目中的 Chroma 向量检索模块，实现更完整的 RAG Agent。
+我做了一个基于 LangGraph 的工程资料智能排障 Agent。它能根据用户问题自动扫描项目、搜索源码、读取文件、查本地知识库，并接入另一个 RAG 项目构建好的 Chroma 向量库。为了避免模型胡编，我设计了 `context_enough` 判断上下文是否足够，并用 `missing_entities` 记录缺失的关键实体。项目还提供 Streamlit 页面、历史记录和 Markdown 报告保存，并用 regression 和 challenge 两套评估分别验证基础能力和复杂边界问题处理能力。
