@@ -13,6 +13,7 @@ Agentic Engineering Assistant 是一个基于 LangGraph 的工程资料智能排
 ## 技术栈
 
 - Python
+- 推荐 Python 3.10 或 3.11
 - LangGraph
 - LangChain 工具接口
 - Chroma
@@ -44,7 +45,8 @@ agentic_engineering_assistant/
 ├── docs/                        # 项目总结、面试材料、版本日志、简历描述
 ├── tests/                       # regression / challenge 评估入口
 ├── streamlit_app.py             # Streamlit 页面入口
-├── requirements.txt             # Python 依赖
+├── requirements.txt             # 运行依赖
+├── requirements-dev.txt         # 开发和测试依赖
 ├── .env.example                 # 环境变量示例
 ├── .gitignore                   # Git 排除规则
 ├── outputs/                     # 历史记录和 Markdown 报告输出
@@ -93,24 +95,117 @@ VECTOR_RAG_COLLECTION_NAME=knowledge_base
 
 项目包含两类评估：
 
-- regression：约 25 条，用于核心回归测试，覆盖项目扫描、源码搜索、文件读取、检索和报告保存，当前通过率约 90% 以上。
-- challenge：约 14 条，用于模糊和边界问题测试，覆盖跨模块理解、多工具协作、上下文不足和防胡编场景，当前通过率约 90% 以上。
+- regression：25 条，用于核心回归测试，覆盖项目扫描、源码搜索、文件读取、检索和报告保存。
+- challenge：14 条，用于模糊和边界问题测试，覆盖跨模块理解、多工具协作、上下文不足和防胡编场景。
+
+最近一次本地 DeepSeek API 环境评估结果：
+
+- regression：25/25，100.0%
+- challenge：14/14，100.0%
+- overall：39/39，100.0%
+
+常用评估命令：
+
+```bash
+python -m tests.eval_agent --mode regression
+python -m tests.eval_agent --mode challenge
+python -m tests.eval_agent --mode all
+```
 
 具体结果以本地运行 `python -m tests.eval_agent --mode all` 为准。
 
-## 历史记录与 Markdown 报告
+## 项目演示
 
-Agent 会保存用户问题、回答内容和生成的 Markdown 报告。历史记录用于回看交互过程，Markdown 报告用于项目汇报、面试展示和评估复盘。运行产物应保存在 `outputs/` 或 `eval_results/` 中，并通过 `.gitignore` 排除。
+Streamlit 页面：
 
-## 运行方式
+![Streamlit 页面](docs/images/streamlit_home.png)
 
-1. 复制 `.env.example` 为 `.env`。
-2. 填写 `DEEPSEEK_API_KEY`。
-3. 如需外部 Chroma 检索，先准备第一个 RAG 项目并构建 `data/chroma`。
-4. 安装依赖后启动 Streamlit：
+Agent 回答与证据展示：
+
+![Agent 回答](docs/images/agent_answer.png)
+
+Regression 评估结果：
+
+![Regression 评估结果](docs/images/eval_regression.png)
+
+Challenge 评估结果：
+
+![Challenge 评估结果](docs/images/eval_challenge.png)
+
+## 输出目录
+
+Agent 会保存用户问题、回答内容和生成的 Markdown 报告。历史记录用于回看交互过程，Markdown 报告用于项目汇报、面试展示和评估复盘。
+
+`outputs/` 和 `eval_results/` 是运行产物目录。仓库会保留这些目录结构，但不会上传历史记录、报告文件和评估 JSON；目录中的 `.gitkeep` 只用于在 Git 中保留空目录。
+
+## Quick Start
+
+推荐使用 Python 3.10 或 3.11。
+
+1. 创建并激活虚拟环境：
+
+```bash
+python -m venv .venv
+```
+
+Windows PowerShell:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+macOS / Linux:
+
+```bash
+source .venv/bin/activate
+```
+
+2. 安装普通运行依赖：
+
+```bash
+pip install -r requirements.txt
+```
+
+3. 复制 `.env.example` 为 `.env`，并填写 `DEEPSEEK_API_KEY`。
+
+Windows PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+macOS / Linux:
+
+```bash
+cp .env.example .env
+```
+
+4. 如需外部 Chroma 检索，先准备第一个 RAG 项目并构建 `data/chroma`。
+
+5. 启动 Streamlit：
 
 ```bash
 streamlit run streamlit_app.py
+```
+
+6. 可选 CLI 入口：
+
+```bash
+python -m src.main
+```
+
+## 开发与测试依赖
+
+普通运行只需要安装主依赖：
+
+```bash
+pip install -r requirements.txt
+```
+
+如果需要运行单元测试或开发测试，再安装开发依赖：
+
+```bash
+pip install -r requirements-dev.txt
 ```
 
 ## 示例问题
