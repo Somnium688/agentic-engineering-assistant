@@ -12,7 +12,7 @@ MAX_PREVIEW_CHARS = 1200
 
 
 def _now_timestamp() -> str:
-    return datetime.now().strftime("%Y%m%d_%H%M%S")
+    return datetime.now().strftime("%Y%m%d_%H%M%S_%f")
 
 
 def _safe_list(value: Any) -> list[Any]:
@@ -26,6 +26,9 @@ def _preview(value: Any, max_chars: int = MAX_PREVIEW_CHARS) -> str:
 
 def _record_from_state(state: dict[str, Any], timestamp: str) -> dict[str, Any]:
     return {
+        "schema_version": state.get("schema_version", "1.0"),
+        "run_id": state.get("run_id", ""),
+        "session_id": state.get("session_id", ""),
         "timestamp": timestamp,
         "user_question": state.get("user_question", ""),
         "task_type": state.get("task_type", ""),
@@ -39,6 +42,13 @@ def _record_from_state(state: dict[str, Any], timestamp: str) -> dict[str, Any]:
         "knowledge_context_preview": _preview(state.get("knowledge_context", "")),
         "vector_context_preview": _preview(state.get("vector_context", "")),
         "final_answer": state.get("final_answer", ""),
+        "needs_clarification": state.get("needs_clarification", False),
+        "missing_information": _safe_list(state.get("missing_information", [])),
+        "confidence": state.get("confidence", 0.0),
+        "risk_level": state.get("risk_level", "unknown"),
+        "investigation_plan": _safe_list(state.get("investigation_plan", [])),
+        "evidence": _safe_list(state.get("evidence", [])),
+        "tool_results": _safe_list(state.get("tool_results", [])),
     }
 
 

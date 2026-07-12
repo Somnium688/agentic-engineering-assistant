@@ -1,4 +1,4 @@
-from src.graph.workflow import build_workflow
+from src.agent.service import run_diagnosis
 from src.utils.history_manager import save_run_outputs
 
 
@@ -10,28 +10,7 @@ def main() -> None:
         print("未输入问题，程序结束。")
         return
 
-    app = build_workflow()
-    result = app.invoke(
-        {
-            "user_question": user_question,
-            "task_type": "",
-            "retrieved_context": "",
-            "knowledge_context": "",
-            "vector_context": "",
-            "analysis": "",
-            "final_answer": "",
-            "tool_history": [],
-            "matched_files": [],
-            "vector_matched_files": [],
-            "key_entities": [],
-            "missing_entities": [],
-            "search_query": "",
-            "query_history": [],
-            "retry_count": 0,
-            "max_retry": 2,
-            "context_enough": False,
-        }
-    )
+    result = run_diagnosis(user_question)
 
     print("\n=== 任务类型 ===")
     print(result["task_type"])

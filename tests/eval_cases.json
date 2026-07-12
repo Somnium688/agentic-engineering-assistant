@@ -118,7 +118,7 @@
     "expected_missing_entities": [],
     "expected_tools": ["retrieve_context"],
     "expected_matched_files": ["README.md"],
-    "expected_answer_keywords": ["LangGraph", "Agent", "工具"]
+    "expected_answer_keywords": ["README.md", "文档问答", "证据来源"]
   },
   {
     "id": "case_012_missing_docker_compose",

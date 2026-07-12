@@ -4,35 +4,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from src.graph.workflow import build_workflow
+from src.agent.service import build_initial_state, get_compiled_workflow
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CASES_PATH = PROJECT_ROOT / "tests" / "eval_cases.json"
 CHALLENGE_CASES_PATH = PROJECT_ROOT / "tests" / "challenge_cases.json"
 RESULTS_DIR = PROJECT_ROOT / "eval_results"
-
-
-def build_initial_state(question: str) -> dict[str, Any]:
-    return {
-        "user_question": question,
-        "task_type": "",
-        "retrieved_context": "",
-        "knowledge_context": "",
-        "vector_context": "",
-        "analysis": "",
-        "final_answer": "",
-        "tool_history": [],
-        "matched_files": [],
-        "vector_matched_files": [],
-        "key_entities": [],
-        "missing_entities": [],
-        "search_query": "",
-        "query_history": [],
-        "retry_count": 0,
-        "max_retry": 2,
-        "context_enough": False,
-    }
 
 
 def contains_fragment(actual_items: list[str], expected_fragment: str) -> bool:
@@ -302,7 +280,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    app = build_workflow()
+    app = get_compiled_workflow("v2")
     if args.mode == "all":
         reports = [run_mode(app, "regression"), run_mode(app, "challenge")]
         save_all_report(reports)

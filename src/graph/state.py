@@ -1,4 +1,7 @@
-from typing import TypedDict
+from typing import Any, TypedDict
+
+from src.models.diagnosis import EvidenceItem, InvestigationStep
+from src.tools.models import ErrorInfo, ToolResult
 
 
 class EngineeringAssistantState(TypedDict):
@@ -21,3 +24,23 @@ class EngineeringAssistantState(TypedDict):
     retry_count: int
     max_retry: int
     context_enough: bool
+    schema_version: str
+    run_id: str
+    session_id: str
+    normalized_question: str
+    fault_category: str
+    symptoms: list[str]
+    environment: dict[str, Any]
+    missing_information: list[str]
+    needs_clarification: bool
+    clarification_question: str
+    investigation_plan: list[InvestigationStep]
+    current_step_index: int
+    tool_results: list[ToolResult]
+    evidence: list[EvidenceItem]
+    errors: list[ErrorInfo]
+    confidence: float
+    risk_level: str
+    node_history: list[str]
+    execution_budget: dict[str, int]
+    started_at: str

@@ -1,7 +1,7 @@
 import streamlit as st
 from pathlib import Path
 
-from src.graph.workflow import build_workflow
+from src.agent.service import run_diagnosis
 from src.utils.history_manager import (
     clear_history,
     load_history_records,
@@ -29,31 +29,8 @@ EXAMPLES = [
 ]
 
 
-def build_initial_state(user_question: str) -> dict:
-    return {
-        "user_question": user_question,
-        "task_type": "",
-        "retrieved_context": "",
-        "knowledge_context": "",
-        "vector_context": "",
-        "analysis": "",
-        "final_answer": "",
-        "tool_history": [],
-        "matched_files": [],
-        "vector_matched_files": [],
-        "key_entities": [],
-        "missing_entities": [],
-        "search_query": "",
-        "query_history": [],
-        "retry_count": 0,
-        "max_retry": 2,
-        "context_enough": False,
-    }
-
-
 def run_agent(user_question: str) -> dict:
-    app = build_workflow()
-    return app.invoke(build_initial_state(user_question))
+    return run_diagnosis(user_question)
 
 
 def dedupe_list(items: list[str]) -> list[str]:
@@ -277,5 +254,17 @@ if run_button:
 
             with st.expander("分析过程 analysis", expanded=False):
                 st.text(result.get("analysis", "暂无分析过程。"))
+            with st.expander("V2 调查计划", expanded=False):
+                st.json(result.get("investigation_plan", []))
+            with st.expander("V2 结构化证据", expanded=False):
+                st.json(result.get("evidence", []))
+            with st.expander("V2 工具执行状态", expanded=False):
+                st.json(result.get("tool_results", []))
+            with st.expander("V2 信息完整性", expanded=False):
+                st.json({
+                    "needs_clarification": result.get("needs_clarification", False),
+                    "clarification_question": result.get("clarification_question", ""),
+                    "missing_information": result.get("missing_information", []),
+                })
         except Exception as exc:
             st.error(f"Agent 运行失败：{exc}")

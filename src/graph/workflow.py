@@ -20,7 +20,7 @@ from src.graph.nodes import (
 from src.graph.state import EngineeringAssistantState
 
 
-def build_workflow():
+def build_v1_workflow():
     """Build and compile the V1.3.1 dynamic engineering assistant workflow."""
     workflow = StateGraph(EngineeringAssistantState)
 
@@ -77,3 +77,44 @@ def build_workflow():
     workflow.add_edge("generate_answer", END)
 
     return workflow.compile()
+
+
+def build_v2_workflow():
+    from src.graph.v2_nodes import (
+        ask_clarification, build_investigation_plan, check_information, classify_fault,
+        evaluate_evidence, execute_investigation, generate_answer_v2, normalize_request,
+        route_after_evidence, route_after_information,
+    )
+
+    workflow = StateGraph(EngineeringAssistantState)
+    workflow.add_node("normalize_request", normalize_request)
+    workflow.add_node("classify_fault", classify_fault)
+    workflow.add_node("check_information", check_information)
+    workflow.add_node("ask_clarification", ask_clarification)
+    workflow.add_node("build_investigation_plan", build_investigation_plan)
+    workflow.add_node("execute_investigation", execute_investigation)
+    workflow.add_node("evaluate_evidence", evaluate_evidence)
+    workflow.add_node("generate_answer_v2", generate_answer_v2)
+    workflow.set_entry_point("normalize_request")
+    workflow.add_edge("normalize_request", "classify_fault")
+    workflow.add_edge("classify_fault", "check_information")
+    workflow.add_conditional_edges("check_information", route_after_information, {
+        "ask_clarification": "ask_clarification", "build_investigation_plan": "build_investigation_plan",
+    })
+    workflow.add_edge("build_investigation_plan", "execute_investigation")
+    workflow.add_edge("execute_investigation", "evaluate_evidence")
+    workflow.add_conditional_edges("evaluate_evidence", route_after_evidence, {
+        "ask_clarification": "ask_clarification", "generate_answer_v2": "generate_answer_v2",
+    })
+    workflow.add_edge("ask_clarification", END)
+    workflow.add_edge("generate_answer_v2", END)
+    return workflow.compile()
+
+
+def build_workflow(version: str = "v2"):
+    """Build V2 by default while retaining the V1 graph for rollback."""
+    if version.lower() == "v1":
+        return build_v1_workflow()
+    if version.lower() == "v2":
+        return build_v2_workflow()
+    raise ValueError(f"不支持的工作流版本：{version}")
