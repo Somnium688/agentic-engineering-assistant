@@ -3,6 +3,7 @@ from typing import Any, Literal, TypedDict
 
 class EvidenceItem(TypedDict):
     evidence_id: str
+    citation_id: str
     source_type: Literal["project", "local_kb", "vector_kb", "user"]
     source: str
     locator: str | None

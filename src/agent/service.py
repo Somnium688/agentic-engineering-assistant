@@ -4,6 +4,7 @@ from typing import Any
 from uuid import uuid4
 
 from src.graph.workflow import build_workflow
+from src.evidence.config import DEFAULT_EVIDENCE_RANKING_CONFIG
 
 
 SCHEMA_VERSION = "2.0"
@@ -26,6 +27,7 @@ def build_initial_state(
         "normalized_question": "", "fault_category": "", "symptoms": [], "environment": {},
         "missing_information": [], "needs_clarification": False, "clarification_question": "",
         "investigation_plan": [], "current_step_index": 0, "tool_results": [], "evidence": [],
+        "evidence_top_k": DEFAULT_EVIDENCE_RANKING_CONFIG.prompt_top_k,
         "errors": [], "confidence": 0.0, "risk_level": "unknown", "node_history": [],
         "execution_budget": {"max_tool_calls": max_tool_calls, "tool_calls_used": 0},
         "started_at": now,

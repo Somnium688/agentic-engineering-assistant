@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from src.agent.service import build_initial_state, get_compiled_workflow
+from src.evidence.validation import validate_answer_evidence
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +39,13 @@ def evaluate_case(app: Any, case: dict[str, Any]) -> dict[str, Any]:
     result = app.invoke(build_initial_state(case["question"]))
     checks: dict[str, bool] = {}
     failures: list[dict[str, str]] = []
+    citation_validation = validate_answer_evidence(
+        final_answer=result.get("final_answer", ""), evidence=result.get("evidence", []),
+        top_k=result.get("evidence_top_k"), explicit_file_entities=result.get("key_entities", []),
+    )
+    checks["citation_validation"] = citation_validation["valid"]
+    if not citation_validation["valid"]:
+        failures.append({"dimension": "citation validation", "message": repr(citation_validation["errors"])})
 
     checks["task_type"] = result.get("task_type") == case["expected_task_type"]
     if not checks["task_type"]:
@@ -130,6 +138,7 @@ def evaluate_case(app: Any, case: dict[str, Any]) -> dict[str, Any]:
         "checks": checks,
         "failures": failures,
         "answer_keyword_ratio": answer_keyword_ratio,
+        "citation_validation": citation_validation,
         "actual": {
             "task_type": result.get("task_type"),
             "context_enough": result.get("context_enough"),
@@ -161,6 +170,7 @@ def build_report(case_results: list[dict[str, Any]], mode: str) -> dict[str, Any
         "matched_files_hit_rate": ratio(case_results, "matched_files"),
         "answer_keyword_hit_rate": ratio(case_results, "answer_keywords"),
         "vector_tool_hit_rate": ratio(case_results, "vector_tool"),
+        "citation_validation_rate": ratio(case_results, "citation_validation"),
         "overall_pass_rate": passed / total if total else 0.0,
     }
 

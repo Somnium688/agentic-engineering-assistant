@@ -38,6 +38,7 @@ class EngineeringAssistantState(TypedDict):
     current_step_index: int
     tool_results: list[ToolResult]
     evidence: list[EvidenceItem]
+    evidence_top_k: int
     errors: list[ErrorInfo]
     confidence: float
     risk_level: str

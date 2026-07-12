@@ -7,8 +7,12 @@ from src.graph.nodes import (
     extract_key_entities, plan_task,
 )
 from src.graph.state import EngineeringAssistantState
+from src.evidence import (
+    accepted_evidence_for_prompt, filter_evidence, normalize_and_deduplicate_evidence, rank_evidence,
+)
 from src.llm.client import call_llm
 from src.models.diagnosis import EvidenceItem, InvestigationStep
+from src.retrieval import rag_result_to_evidence
 from src.tools.executor import execute_tool
 
 
@@ -164,10 +168,19 @@ def execute_investigation(state: EngineeringAssistantState) -> EngineeringAssist
         if result["status"] == "success":
             field = _context_field(item["tool_name"])
             contexts[field] = (contexts[field] + f"\n\n## {item['objective']}\n{result['content']}").strip()
-            sources = result["matched_sources"] or [item["tool_name"]]
+            rag_evidence = rag_result_to_evidence(result, [state.get("fault_category", "")])
+            sources = ([entry["source"] for entry in rag_evidence]
+                       if rag_evidence else result["matched_sources"] or [item["tool_name"]])
             for source in sources:
                 if source not in matched: matched.append(source)
+            if rag_evidence:
+                for entry in rag_evidence:
+                    entry["metadata"].update({"tool_name": item["tool_name"], "step_id": item["step_id"]})
+                evidence.extend(rag_evidence)
+                continue
+            for source in sources:
                 ev: EvidenceItem = {"evidence_id": str(uuid4()), "source_type": _source_type(item["tool_name"]),
+                    "citation_id": "",
                     "source": source, "locator": None, "content": result["content"][:2000], "relevance": None,
                     "status": "unreviewed", "supports": [state.get("fault_category", "")],
                     "metadata": {"tool_name": item["tool_name"], "step_id": item["step_id"]}}
@@ -179,21 +192,33 @@ def execute_investigation(state: EngineeringAssistantState) -> EngineeringAssist
 
 
 def evaluate_evidence(state: EngineeringAssistantState) -> EngineeringAssistantState:
-    evidence = [dict(item) for item in state.get("evidence", [])]
+    evidence = normalize_and_deduplicate_evidence(state.get("evidence", []))
+    file_entities = {"dockerfile", "readme.md", "requirements.txt", ".env", ".env.example", "main.py", "state.py", "nodes.py", "workflow.py"}
+    explicit_entities = [
+        entity for entity in state.get("key_entities", [])
+        if "." in entity or entity.lower() in file_entities
+    ]
+    question = state.get("normalized_question", state.get("user_question", ""))
+    evidence = filter_evidence(evidence, query=question, explicit_file_entities=explicit_entities)
+    evidence = rank_evidence(evidence, explicit_file_entities=explicit_entities)
     project_count = 0; knowledge_count = 0
     for item in evidence:
-        useful = bool(item.get("content", "").strip())
-        item["status"] = "accepted" if useful else "rejected"
         if item["status"] == "accepted":
             if item["source_type"] == "project": project_count += 1
             else: knowledge_count += 1
-    sources = [str(item.get("source", "")).replace("\\", "/").lower() for item in evidence if item.get("status") == "accepted"]
+    sources = []
+    for item in evidence:
+        if item.get("status") != "accepted":
+            continue
+        for source in [item.get("source", ""), *item.get("metadata", {}).get("merged_sources", [])]:
+            normalized_source = str(source).replace("\\", "/").lower()
+            if normalized_source not in sources:
+                sources.append(normalized_source)
     explicit_missing = []
-    file_entities = {"dockerfile", "readme.md", "requirements.txt", ".env", ".env.example", "main.py", "state.py", "nodes.py", "workflow.py"}
-    for entity in state.get("key_entities", []):
-        if ("." in entity or entity.lower() in file_entities) and not any(source.endswith("/" + entity.lower()) or source == entity.lower() for source in sources):
+    for entity in explicit_entities:
+        if not any(source.endswith("/" + entity.lower()) or source == entity.lower() for source in sources):
             explicit_missing.append(entity)
-    question = state.get("normalized_question", state.get("user_question", "")).lower()
+    question = question.lower()
     project_text = "\n".join(
         item.get("content", "").lower() for item in evidence
         if item.get("status") == "accepted" and item.get("source_type") == "project"
@@ -236,16 +261,21 @@ def route_after_evidence(state: EngineeringAssistantState) -> str:
 
 
 def generate_answer_v2(state: EngineeringAssistantState) -> EngineeringAssistantState:
-    accepted = [item for item in state.get("evidence", []) if item.get("status") == "accepted"]
-    facts = "\n".join(f"- [{item['source_type']}] {item['source']}" for item in accepted) or "- 暂无可确认事实"
+    accepted = accepted_evidence_for_prompt(
+        state.get("evidence", []), top_k=state.get("evidence_top_k"),
+    )
+    facts = "\n".join(
+        f"- [{item.get('citation_id') or item['source_type']}] {item['source']}" for item in accepted
+    ) or "- 暂无可确认事实"
     evidence_details = "\n\n".join(
-        f"[{item['source_type']}] {item['source']}\n{item['content'][:800]}" for item in accepted
+        f"[{item.get('citation_id') or item['source_type']}] {item['source']}\n{item['content'][:800]}" for item in accepted
     ) or "暂无"
+    facts_heading = "已确认事实" if accepted else "证据状态"
     missing = "、".join(state.get("missing_information", [])) or "无"
     confidence = state.get("confidence", 0.0)
     cautious = "现有证据不足，以下仅为可能方向，不能视为已确定根因。" if not state.get("context_enough") else "已获得可核验项目证据，但仍建议按步骤复核。"
     rule_answer = (
-        f"## 问题判断\n用户问题：{state.get('user_question', '')}\n\n{cautious}\n\n## 已确认事实\n{facts}\n\n"
+        f"## 问题判断\n用户问题：{state.get('user_question', '')}\n\n{cautious}\n\n## {facts_heading}\n{facts}\n\n"
         f"## 可能原因\n与“{state.get('fault_category', '工程问题')}”相关的依赖、配置、入口或运行环境不一致仍需逐项确认。\n\n"
         "## 建议排查步骤\n" + "\n".join(f"{i+1}. {step['objective']}" for i, step in enumerate(state.get("investigation_plan", []))) +
         f"\n\n## 证据来源\n{facts}\n\n## 仍缺少的信息\n{missing}\n\n"
