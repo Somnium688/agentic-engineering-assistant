@@ -21,27 +21,35 @@ def _visit(state: EngineeringAssistantState, node: str) -> list[str]:
 
 
 def normalize_request(state: EngineeringAssistantState) -> EngineeringAssistantState:
-    question = " ".join(state.get("user_question", "").split())
+    question = " ".join(state.get("current_user_input", state.get("user_question", "")).split())
     lower = question.lower()
-    symptoms: list[str] = []
+    symptoms: list[str] = list(state.get("accumulated_symptoms", []))
     for marker in ("modulenotfounderror", "no module named", "traceback", "api key not found", "无法启动", "报错", "异常", "失败", "坏了"):
         if marker in lower and marker not in symptoms:
             symptoms.append(marker)
-    environment: dict[str, Any] = {}
+    environment: dict[str, Any] = dict(state.get("accumulated_environment", {}))
     for name in ("python", "streamlit", "docker", "windows", "linux", "chroma", "deepseek"):
         if name in lower:
-            environment.setdefault("keywords", []).append(name)
+            environment.setdefault("keywords", [])
+            if name not in environment["keywords"]:
+                environment["keywords"].append(name)
     file_entities = extract_key_entities(question)
     module_match = re.search(r"no module named\s+['\"]?([\w.-]+)", question, re.I)
     if module_match:
         environment["missing_module"] = module_match.group(1)
     return {
         **state, "normalized_question": question, "symptoms": symptoms, "environment": environment,
+        "accumulated_symptoms": symptoms, "accumulated_environment": environment,
         "key_entities": file_entities, "node_history": _visit(state, "normalize_request"),
     }
 
 
 def classify_fault(state: EngineeringAssistantState) -> EngineeringAssistantState:
+    if state.get("answered_pending_question") and state.get("fault_category"):
+        return {
+            **state, "task_type": state["fault_category"],
+            "node_history": _visit(state, "classify_fault"),
+        }
     classified = plan_task(state)
     return {
         **state, **classified, "fault_category": classified["task_type"],
@@ -56,6 +64,7 @@ def check_information(state: EngineeringAssistantState) -> EngineeringAssistantS
         TASK_DEPENDENCY, TASK_ENV, TASK_STARTUP, TASK_STRUCTURE, TASK_LOG, TASK_DOC_QA,
     }
     actionable = bool(
+        state.get("answered_pending_question") or
         state.get("key_entities") or state.get("symptoms") or
         classified_actionable or technical_token or
         any(term in question for term in ("requirements", ".env", "api_key", "readme", "python -m", "streamlit", "traceback", "docker", "config", "workflow", "state.py", "nodes.py", "向量", "仿真", "工程", "资料", "日志", "项目功能", "主要功能", "架构"))

@@ -1,6 +1,7 @@
 from typing import Any, TypedDict
 
 from src.models.diagnosis import EvidenceItem, InvestigationStep
+from src.models.session import SessionMessage
 from src.tools.models import ErrorInfo, ToolResult
 
 
@@ -27,6 +28,21 @@ class EngineeringAssistantState(TypedDict):
     schema_version: str
     run_id: str
     session_id: str
+    turn_id: str
+    turn_index: int
+    messages: list[SessionMessage]
+    current_user_input: str
+    accumulated_symptoms: list[str]
+    accumulated_environment: dict[str, Any]
+    accumulated_missing_information: list[str]
+    confirmed_facts: list[str]
+    eliminated_causes: list[str]
+    user_actions: list[str]
+    pending_question: str
+    awaiting_user_input: bool
+    previous_run_id: str | None
+    answered_pending_question: str
+    turn_context: dict[str, Any]
     normalized_question: str
     fault_category: str
     symptoms: list[str]
