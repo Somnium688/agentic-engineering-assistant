@@ -10,10 +10,12 @@ from src.graph.state import EngineeringAssistantState
 from src.evidence import (
     accepted_evidence_for_prompt, filter_evidence, normalize_and_deduplicate_evidence, rank_evidence,
 )
+from src.evidence.validation import validate_answer_evidence
 from src.llm.client import call_llm
 from src.models.diagnosis import EvidenceItem, InvestigationStep
 from src.retrieval import rag_result_to_evidence
 from src.tools.executor import execute_tool
+from src.observability.trace import append_trace_event, fail_event, finish_event, start_event
 
 
 def _visit(state: EngineeringAssistantState, node: str) -> list[str]:
@@ -168,7 +170,9 @@ def execute_investigation(state: EngineeringAssistantState) -> EngineeringAssist
         if budget.get("tool_calls_used", 0) >= budget.get("max_tool_calls", 8):
             item["status"] = "skipped"; item["result_summary"] = "执行预算已耗尽"; continue
         item["status"] = "running"
-        result = execute_tool(item["tool_name"], item["parameters"], results)
+        result = execute_tool(item["tool_name"], item["parameters"], results,
+                              trace_events=state.get("trace_events"),
+                              trace_context={key: state.get(key, "") for key in ("run_id", "session_id", "turn_id")})
         results.append(result); history.append(item["tool_name"])
         if result["status"] != "skipped": budget["tool_calls_used"] = budget.get("tool_calls_used", 0) + 1
         item["status"] = "done" if result["status"] in ("success", "empty") else result["status"]
@@ -295,10 +299,30 @@ def generate_answer_v2(state: EngineeringAssistantState) -> EngineeringAssistant
         f"用户问题：{state.get('user_question')}\n任务类型：{state.get('fault_category')}\n"
         f"证据来源：{facts}\n证据内容：\n{evidence_details}\n缺失信息：{missing}\n规则草案：\n{rule_answer}"
     )
+    llm_event = start_event(run_id=state.get("run_id", ""), session_id=state.get("session_id", ""),
+                            turn_id=state.get("turn_id", ""), event_type="llm", name="generate_answer",
+                            input_summary={"prompt_chars": len(prompt), "evidence_count": len(accepted)})
     llm_answer = call_llm(prompt)
+    if llm_answer.startswith("LLM_ERROR:"):
+        state["trace_events"] = append_trace_event(state.get("trace_events"), fail_event(llm_event, llm_answer))
+    else:
+        state["trace_events"] = append_trace_event(state.get("trace_events"), finish_event(llm_event, {"response_chars": len(llm_answer)}))
     final = rule_answer if llm_answer.startswith("LLM_ERROR:") else llm_answer
     if llm_answer.startswith("LLM_ERROR:"):
         final += f"\n\n> LLM 不可用，已使用规则降级：{llm_answer.replace('LLM_ERROR:', '').strip()}"
+    validation_event = start_event(
+        run_id=state.get("run_id", ""), session_id=state.get("session_id", ""),
+        turn_id=state.get("turn_id", ""), event_type="validation", name="citation_validation",
+        input_summary={"evidence_count": len(state.get("evidence", []))},
+    )
+    try:
+        validation = validate_answer_evidence(
+            final_answer=final, evidence=state.get("evidence", []), top_k=state.get("evidence_top_k"),
+            explicit_file_entities=state.get("key_entities", []),
+        )
+        state["trace_events"] = append_trace_event(state.get("trace_events"), finish_event(validation_event, validation))
+    except Exception as exc:
+        state["trace_events"] = append_trace_event(state.get("trace_events"), fail_event(validation_event, exc))
     return {**state, "final_answer": final, "analysis": cautious,
             "risk_level": "medium" if not state.get("context_enough") else "low",
             "node_history": _visit(state, "generate_answer_v2")}

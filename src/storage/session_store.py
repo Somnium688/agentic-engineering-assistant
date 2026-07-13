@@ -8,7 +8,7 @@ from typing import Any
 from src.models.session import ensure_session_fields
 
 
-CURRENT_SUPPORTED_SCHEMA = "2.2"
+CURRENT_SUPPORTED_SCHEMA = "2.3"
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SESSION_DB = PROJECT_ROOT / "outputs" / "sessions" / "sessions.db"
 _RUNTIME_KEYS = {"compiled_graph", "graph", "client", "llm_client", "embedding_client"}

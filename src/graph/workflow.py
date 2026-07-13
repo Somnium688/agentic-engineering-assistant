@@ -18,6 +18,35 @@ from src.graph.nodes import (
     search_imports,
 )
 from src.graph.state import EngineeringAssistantState
+from src.observability.trace import append_trace_event, fail_event, finish_event, start_event
+
+
+def _traced_node(name, function):
+    def wrapped(state):
+        try:
+            event = start_event(run_id=state.get("run_id", ""), session_id=state.get("session_id", ""),
+                                turn_id=state.get("turn_id", ""), event_type="node", name=name,
+                                input_summary={"node": name})
+        except Exception:
+            event = None
+        try:
+            result = function(state)
+        except Exception as exc:
+            if event is not None:
+                try:
+                    state["trace_events"] = append_trace_event(state.get("trace_events"), fail_event(event, exc))
+                except Exception:
+                    pass
+            raise
+        if event is not None:
+            try:
+                result["trace_events"] = append_trace_event(result.get("trace_events", state.get("trace_events")),
+                                                              finish_event(event, {"node": name}))
+            except Exception:
+                pass
+        return result
+    wrapped.__name__ = getattr(function, "__name__", name)
+    return wrapped
 
 
 def build_v1_workflow():
@@ -87,14 +116,14 @@ def build_v2_workflow():
     )
 
     workflow = StateGraph(EngineeringAssistantState)
-    workflow.add_node("normalize_request", normalize_request)
-    workflow.add_node("classify_fault", classify_fault)
-    workflow.add_node("check_information", check_information)
-    workflow.add_node("ask_clarification", ask_clarification)
-    workflow.add_node("build_investigation_plan", build_investigation_plan)
-    workflow.add_node("execute_investigation", execute_investigation)
-    workflow.add_node("evaluate_evidence", evaluate_evidence)
-    workflow.add_node("generate_answer_v2", generate_answer_v2)
+    workflow.add_node("normalize_request", _traced_node("normalize_request", normalize_request))
+    workflow.add_node("classify_fault", _traced_node("classify_fault", classify_fault))
+    workflow.add_node("check_information", _traced_node("check_information", check_information))
+    workflow.add_node("ask_clarification", _traced_node("ask_clarification", ask_clarification))
+    workflow.add_node("build_investigation_plan", _traced_node("build_investigation_plan", build_investigation_plan))
+    workflow.add_node("execute_investigation", _traced_node("execute_investigation", execute_investigation))
+    workflow.add_node("evaluate_evidence", _traced_node("evaluate_evidence", evaluate_evidence))
+    workflow.add_node("generate_answer_v2", _traced_node("generate_answer_v2", generate_answer_v2))
     workflow.set_entry_point("normalize_request")
     workflow.add_edge("normalize_request", "classify_fault")
     workflow.add_edge("classify_fault", "check_information")

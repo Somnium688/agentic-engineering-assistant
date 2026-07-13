@@ -19,7 +19,7 @@ def _prepared(question: str) -> dict:
 
 def test_initial_state_contains_v1_and_v2_fields() -> None:
     state = build_initial_state("test", session_id="session-test")
-    assert state["schema_version"] == "2.2"
+    assert state["schema_version"] == "2.3"
     assert state["session_id"] == "session-test"
     assert state["task_type"] == ""
     assert state["investigation_plan"] == []

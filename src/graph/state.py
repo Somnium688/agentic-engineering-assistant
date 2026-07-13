@@ -3,6 +3,7 @@ from typing import Any, TypedDict
 from src.models.diagnosis import EvidenceItem, InvestigationStep
 from src.models.session import SessionMessage
 from src.tools.models import ErrorInfo, ToolResult
+from src.observability.models import TraceEvent
 
 
 class EngineeringAssistantState(TypedDict):
@@ -61,3 +62,7 @@ class EngineeringAssistantState(TypedDict):
     node_history: list[str]
     execution_budget: dict[str, int]
     started_at: str
+    trace_events: list[TraceEvent]
+    trace_summary: dict[str, Any]
+    run_metrics: dict[str, Any]
+    session_metrics: dict[str, Any]

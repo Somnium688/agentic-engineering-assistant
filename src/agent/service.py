@@ -9,9 +9,11 @@ from src.models.session import (
     append_assistant_turn, build_turn_context, create_session_state, merge_user_turn,
 )
 from src.storage.session_store import load_session_state, save_session_state
+from src.observability.trace import append_trace_event, fail_event, finish_event, start_event, summarize_trace
+from src.observability.metrics import aggregate_run_metrics, aggregate_session_metrics
 
 
-SCHEMA_VERSION = "2.2"
+SCHEMA_VERSION = "2.3"
 
 
 def build_initial_state(
@@ -37,6 +39,7 @@ def build_initial_state(
         "errors": [], "confidence": 0.0, "risk_level": "unknown", "node_history": [],
         "execution_budget": {"max_tool_calls": max_tool_calls, "tool_calls_used": 0},
         "started_at": now,
+        "trace_events": [], "trace_summary": {}, "run_metrics": {}, "session_metrics": {},
     }
 
 
@@ -57,6 +60,7 @@ def run_diagnosis(
 ) -> dict[str, Any]:
     """Run a new diagnosis turn or continue from an explicitly supplied prior State."""
     app = get_compiled_workflow(version)
+    previous_session_metrics = (previous_state or {}).get("session_metrics", {})
     if previous_state is None:
         state = build_initial_state(user_question, session_id=session_id, max_tool_calls=max_tool_calls)
     else:
@@ -79,6 +83,7 @@ def run_diagnosis(
             "matched_files": [], "vector_matched_files": [],
             "execution_budget": {"max_tool_calls": max_tool_calls, "tool_calls_used": 0},
             "started_at": datetime.now(timezone.utc).isoformat(),
+            "trace_events": [], "trace_summary": {}, "run_metrics": {}, "session_metrics": {},
         })
         if answered_pending:
             state["evidence"] = [*state.get("evidence", []), {
@@ -88,8 +93,23 @@ def run_diagnosis(
                 "supports": [state.get("fault_category", "")],
                 "metadata": {"turn_id": state["turn_id"], "answered_pending_question": True},
             }]
+        if previous_state.get("_trace_restored_from_sqlite"):
+            restored = start_event(run_id=state["run_id"], session_id=state["session_id"], turn_id=state["turn_id"],
+                                   event_type="storage", name="sqlite_restore", input_summary={"session_id": state["session_id"]})
+            state["trace_events"] = append_trace_event(state.get("trace_events"), finish_event(restored, "restored"))
     state["turn_context"] = build_turn_context(state)
-    result = app.invoke(state)
+    workflow_event = start_event(run_id=state["run_id"], session_id=state["session_id"], turn_id=state["turn_id"],
+                                 event_type="workflow", name=f"diagnosis_{version}", input_summary=user_question)
+    state["trace_events"] = append_trace_event(state.get("trace_events"), workflow_event)
+    try:
+        result = app.invoke(state)
+        events = list(result.get("trace_events", []))
+        events = [event for event in events if event.get("event_id") != workflow_event["event_id"]]
+        result["trace_events"] = append_trace_event(events, finish_event(workflow_event, {"final_answer": result.get("final_answer", "")}))
+    except Exception as exc:
+        state["trace_events"] = append_trace_event(state.get("trace_events"), fail_event(workflow_event, exc))
+        state["trace_summary"] = summarize_trace(state["trace_events"])
+        raise
     accumulated_missing = list(dict.fromkeys([
         *result.get("accumulated_missing_information", []), *result.get("missing_information", []),
     ]))
@@ -97,16 +117,35 @@ def run_diagnosis(
     pending = result.get("clarification_question", "") if result.get("needs_clarification") else None
     result = append_assistant_turn(result, result.get("final_answer", ""), pending_question=pending)
     result["turn_context"] = build_turn_context(result)
+    try:
+        result["run_metrics"] = aggregate_run_metrics(result.get("trace_events", []))
+        result["session_metrics"] = aggregate_session_metrics([previous_session_metrics, result["run_metrics"]])
+    except Exception:
+        result["run_metrics"] = {}; result["session_metrics"] = previous_session_metrics or {}
     if persist:
+        storage_event = start_event(run_id=result["run_id"], session_id=result["session_id"], turn_id=result["turn_id"],
+                                    event_type="storage", name="sqlite_save", input_summary={"session_id": result["session_id"]})
         try:
+            result["trace_events"] = append_trace_event(result.get("trace_events"), finish_event(storage_event, "saved"))
+            result["trace_summary"] = summarize_trace(result.get("trace_events"))
+            result["run_metrics"] = aggregate_run_metrics(result.get("trace_events", []))
+            result["session_metrics"] = aggregate_session_metrics([previous_session_metrics, result["run_metrics"]])
             save_session_state(result, db_path=session_store_path)
         except Exception as exc:
+            result["trace_events"] = [event for event in result.get("trace_events", []) if event.get("event_id") != storage_event["event_id"]]
+            result["trace_events"] = append_trace_event(result.get("trace_events"), fail_event(storage_event, exc))
             errors = list(result.get("errors", []))
             errors.append({
                 "error_type": "session_store_error", "message": str(exc), "recoverable": True,
                 "source": "session_store", "details": {"session_id": result.get("session_id", "")},
             })
             result["errors"] = errors
+    result["trace_summary"] = summarize_trace(result.get("trace_events"))
+    try:
+        result["run_metrics"] = aggregate_run_metrics(result.get("trace_events", []))
+        result["session_metrics"] = aggregate_session_metrics([previous_session_metrics, result["run_metrics"]])
+    except Exception:
+        pass
     return result
 
 
@@ -121,6 +160,7 @@ def resume_diagnosis(
 ) -> dict[str, Any]:
     """Explicitly load a local checkpoint and continue it as the next diagnosis turn."""
     previous_state = load_session_state(session_id, db_path=session_store_path)
+    previous_state["_trace_restored_from_sqlite"] = True
     return run_diagnosis(
         user_input, previous_state=previous_state, session_id=session_id, version=version,
         max_tool_calls=max_tool_calls, persist=persist, session_store_path=session_store_path,

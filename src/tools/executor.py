@@ -10,6 +10,7 @@ from src.tools.models import ErrorInfo, ToolResult
 from src.tools.project_scanner_tool import scan_project_tree
 from src.tools.rag_search_tool import search_knowledge_base
 from src.tools.vector_rag_tool import search_vector_knowledge_base
+from src.observability.trace import append_trace_event, fail_event, finish_event, start_event
 
 
 TOOL_FUNCTIONS: dict[str, Callable[..., str]] = {
@@ -71,19 +72,29 @@ def execute_tool(
     tool_name: str,
     parameters: dict[str, Any],
     previous_results: list[ToolResult] | None = None,
+    *, trace_events: list | None = None, trace_context: dict[str, str] | None = None,
 ) -> ToolResult:
+    trace = None
+    try:
+        if trace_events is not None and trace_context:
+            trace = start_event(**trace_context, event_type="tool", name=tool_name, input_summary=parameters)
+    except Exception:
+        trace = None
     started_at = _now()
     started = perf_counter()
     previous_results = previous_results or []
     key = tool_call_key(tool_name, parameters)
     if any(tool_call_key(item["tool_name"], item["parameters"]) == key for item in previous_results):
         finished_at = _now()
-        return {
+        result = {
             "tool_name": tool_name, "parameters": parameters, "status": "skipped",
             "content": "相同工具和参数已在本次运行中执行，已跳过重复调用。", "matched_sources": [],
             "error": None, "started_at": started_at, "finished_at": finished_at,
             "duration_ms": round((perf_counter() - started) * 1000, 3),
         }
+        if trace is not None:
+            trace_events[:] = append_trace_event(trace_events, finish_event(trace, "duplicate call", status="skipped"))
+        return result
 
     function = TOOL_FUNCTIONS.get(tool_name)
     if function is None:
@@ -91,11 +102,14 @@ def execute_tool(
             "error_type": "unknown_tool", "message": f"未知工具：{tool_name}",
             "recoverable": False, "source": tool_name, "details": {"parameters": parameters},
         }
-        return {
+        result = {
             "tool_name": tool_name, "parameters": parameters, "status": "failed", "content": "",
             "matched_sources": [], "error": error, "started_at": started_at, "finished_at": _now(),
             "duration_ms": round((perf_counter() - started) * 1000, 3),
         }
+        if trace is not None:
+            trace_events[:] = append_trace_event(trace_events, fail_event(trace, error))
+        return result
     try:
         content = function(**parameters)
         status, error = _classify_content(content)
@@ -106,9 +120,16 @@ def execute_tool(
             "error_type": type(exc).__name__, "message": str(exc), "recoverable": True,
             "source": tool_name, "details": {"parameters": parameters},
         }
-    return {
+    result = {
         "tool_name": tool_name, "parameters": parameters, "status": status, "content": content,
         "matched_sources": _sources(content) if status == "success" else [], "error": error,
         "started_at": started_at, "finished_at": _now(),
         "duration_ms": round((perf_counter() - started) * 1000, 3),
     }
+    if trace is not None:
+        try:
+            completed = fail_event(trace, error, content) if status == "failed" else finish_event(trace, {"status": status, "sources": result["matched_sources"]}, status=status)
+            trace_events[:] = append_trace_event(trace_events, completed)
+        except Exception:
+            pass
+    return result

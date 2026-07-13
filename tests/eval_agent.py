@@ -6,12 +6,84 @@ from typing import Any
 
 from src.agent.service import build_initial_state, get_compiled_workflow
 from src.evidence.validation import validate_answer_evidence
+from src.observability.metrics import aggregate_run_metrics
+from src.observability.trace import summarize
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CASES_PATH = PROJECT_ROOT / "tests" / "eval_cases.json"
 CHALLENGE_CASES_PATH = PROJECT_ROOT / "tests" / "challenge_cases.json"
 RESULTS_DIR = PROJECT_ROOT / "eval_results"
+REPORT_SCHEMA_VERSION = "2.3"
+
+
+def _safe_report_value(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {str(key): _safe_report_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_safe_report_value(item) for item in value]
+    if isinstance(value, str):
+        return summarize(value)
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return summarize(value)
+
+
+def percentile(values: list[float], percent: float) -> float:
+    """Return a deterministic linearly interpolated percentile using only Python."""
+    if not values:
+        return 0.0
+    ordered = sorted(float(value) for value in values)
+    bounded = min(100.0, max(0.0, float(percent)))
+    position = (len(ordered) - 1) * bounded / 100.0
+    lower = int(position); upper = min(lower + 1, len(ordered) - 1)
+    fraction = position - lower
+    return round(ordered[lower] + (ordered[upper] - ordered[lower]) * fraction, 3)
+
+
+def _safe_run_metrics(result: dict[str, Any]) -> dict[str, Any]:
+    metrics = result.get("run_metrics")
+    if not isinstance(metrics, dict) or "event_count" not in metrics:
+        metrics = aggregate_run_metrics(result.get("trace_events", []))
+    if not isinstance(metrics, dict) or "event_count" not in metrics:
+        metrics = {}
+    keys = ("total_duration_ms", "node_count", "tool_call_count", "tool_failed_count",
+            "llm_call_count", "llm_failed_count", "fallback_used", "retry_count")
+    defaults = {"fallback_used": False}
+    return {key: metrics.get(key, defaults.get(key, 0)) for key in keys}
+
+
+def aggregate_evaluation_metrics(case_results: list[dict[str, Any]]) -> dict[str, Any]:
+    durations = [float(item.get("run_metrics", {}).get("total_duration_ms", 0) or 0) for item in case_results]
+    total_tools = sum(int(item.get("run_metrics", {}).get("tool_call_count", 0) or 0) for item in case_results)
+    failed_tools = sum(int(item.get("run_metrics", {}).get("tool_failed_count", 0) or 0) for item in case_results)
+    fallback_cases = [item.get("id", "") for item in case_results if item.get("run_metrics", {}).get("fallback_used")]
+    failure_reasons: dict[str, int] = {}
+    for item in case_results:
+        for failure in item.get("failures", []):
+            reason = summarize(failure.get("dimension", "unknown"), max_length=120)
+            failure_reasons[reason] = failure_reasons.get(reason, 0) + 1
+    count = len(case_results)
+    average = lambda values: round(sum(values) / len(values), 3) if values else 0.0
+    slowest = sorted(case_results, key=lambda item: (-float(item.get("run_metrics", {}).get("total_duration_ms", 0) or 0), str(item.get("id", ""))))[:5]
+    most_tools = sorted(case_results, key=lambda item: (-int(item.get("run_metrics", {}).get("tool_call_count", 0) or 0), str(item.get("id", ""))))[:5]
+    return {
+        "total_duration_ms": {"average": average(durations), "min": min(durations, default=0.0),
+                              "max": max(durations, default=0.0), "p50": percentile(durations, 50),
+                              "p95": percentile(durations, 95)},
+        "average_node_count": average([item.get("run_metrics", {}).get("node_count", 0) for item in case_results]),
+        "average_tool_call_count": average([item.get("run_metrics", {}).get("tool_call_count", 0) for item in case_results]),
+        "tool_failure_rate": failed_tools / total_tools if total_tools else 0.0,
+        "llm_fallback_rate": len(fallback_cases) / count if count else 0.0,
+        "average_accepted_evidence_count": average([item.get("accepted_evidence_count", 0) for item in case_results]),
+        "average_rejected_evidence_count": average([item.get("rejected_evidence_count", 0) for item in case_results]),
+        "citation_validation_rate": sum(bool(item.get("citation_validation", {}).get("valid")) for item in case_results) / count if count else 0.0,
+        "context_enough_rate": sum(bool(item.get("context_enough")) for item in case_results) / count if count else 0.0,
+        "slowest_cases": [{"id": item.get("id", ""), "total_duration_ms": item.get("run_metrics", {}).get("total_duration_ms", 0)} for item in slowest],
+        "most_tool_calls_cases": [{"id": item.get("id", ""), "tool_call_count": item.get("run_metrics", {}).get("tool_call_count", 0)} for item in most_tools],
+        "fallback_cases": fallback_cases,
+        "failure_reason_counts": failure_reasons,
+    }
 
 
 def contains_fragment(actual_items: list[str], expected_fragment: str) -> bool:
@@ -130,15 +202,25 @@ def evaluate_case(app: Any, case: dict[str, Any]) -> dict[str, Any]:
         )
 
     passed = all(checks.values())
+    run_metrics = _safe_run_metrics(result)
+    evidence = result.get("evidence", [])
+    accepted_evidence_count = sum(item.get("status") == "accepted" for item in evidence if isinstance(item, dict))
+    rejected_evidence_count = sum(item.get("status") == "rejected" for item in evidence if isinstance(item, dict))
     return {
         "id": case["id"],
         "category": case.get("category", ""),
-        "question": case["question"],
+        "question": summarize(case["question"]),
         "passed": passed,
         "checks": checks,
-        "failures": failures,
+        "failures": [{"dimension": summarize(item["dimension"], max_length=120),
+                      "message": summarize(item["message"])} for item in failures],
         "answer_keyword_ratio": answer_keyword_ratio,
         "citation_validation": citation_validation,
+        "context_enough": bool(result.get("context_enough")),
+        "accepted_evidence_count": accepted_evidence_count,
+        "rejected_evidence_count": rejected_evidence_count,
+        "run_metrics": run_metrics,
+        **run_metrics,
         "actual": {
             "task_type": result.get("task_type"),
             "context_enough": result.get("context_enough"),
@@ -158,6 +240,7 @@ def ratio(results: list[dict[str, Any]], check_name: str) -> float:
 
 
 def build_report(case_results: list[dict[str, Any]], mode: str) -> dict[str, Any]:
+    case_results = _safe_report_value(case_results)
     total = len(case_results)
     passed = sum(1 for result in case_results if result["passed"])
     failed = total - passed
@@ -173,8 +256,11 @@ def build_report(case_results: list[dict[str, Any]], mode: str) -> dict[str, Any
         "citation_validation_rate": ratio(case_results, "citation_validation"),
         "overall_pass_rate": passed / total if total else 0.0,
     }
+    evaluation_metrics = aggregate_evaluation_metrics(case_results)
 
     return {
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
         "mode": mode,
         "timestamp": datetime.now().isoformat(timespec="seconds"),
         "total": total,
@@ -182,6 +268,7 @@ def build_report(case_results: list[dict[str, Any]], mode: str) -> dict[str, Any
         "failed": failed,
         "overall_pass_rate": metrics["overall_pass_rate"],
         "metrics": metrics,
+        "evaluation_metrics": evaluation_metrics,
         "cases": case_results,
     }
 
@@ -242,9 +329,10 @@ def run_mode(app: Any, mode: str) -> dict[str, Any]:
                 {
                     "id": case["id"],
                     "category": case.get("category", ""),
-                    "question": case["question"],
+                    "question": summarize(case["question"]),
                     "passed": False,
                     "checks": {
+                        "citation_validation": False,
                         "task_type": False,
                         "context_enough": False,
                         "missing_entities": False,
@@ -253,8 +341,14 @@ def run_mode(app: Any, mode: str) -> dict[str, Any]:
                         "answer_keywords": False,
                         "vector_tool": False,
                     },
-                    "failures": [{"dimension": "case exception", "message": str(exc)}],
+                    "failures": [{"dimension": "case exception", "message": summarize(exc)}],
                     "answer_keyword_ratio": 0.0,
+                    "citation_validation": {"valid": False},
+                    "context_enough": False,
+                    "accepted_evidence_count": 0,
+                    "rejected_evidence_count": 0,
+                    "run_metrics": _safe_run_metrics({}),
+                    **_safe_run_metrics({}),
                     "actual": {},
                 }
             )
@@ -268,6 +362,8 @@ def run_mode(app: Any, mode: str) -> dict[str, Any]:
 def save_all_report(reports: list[dict[str, Any]]) -> None:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     all_report = {
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
         "mode": "all",
         "timestamp": datetime.now().isoformat(timespec="seconds"),
         "reports": reports,

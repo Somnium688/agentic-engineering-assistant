@@ -57,6 +57,8 @@ def test_new_session_first_question_second_turn_and_session_id_stays_same(app) -
     _submit(at, "Python 3.11")
     assert at.session_state["current_session_id"] == session_id
     assert at.session_state["current_state"]["turn_index"] == 2
+    assert any("运行数：2" in item.value for item in at.markdown)
+    assert any(expander.label == "运行观测" for expander in at.expander)
     assert [message["role"] for message in load_session_state(session_id, db)["messages"]] == [
         "user", "assistant", "user", "assistant",
     ]

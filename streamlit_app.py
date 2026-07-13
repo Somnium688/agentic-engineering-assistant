@@ -5,6 +5,9 @@ import streamlit as st
 from src.agent.service import resume_diagnosis, run_diagnosis
 from src.storage.session_store import delete_session, list_sessions, load_session_state
 from src.utils.history_manager import save_run_outputs
+from src.evidence.validation import validate_answer_evidence
+from src.observability.metrics import aggregate_run_metrics
+from src.observability.trace import summarize
 
 
 SESSION_STORE_PATH = os.getenv("AGENT_SESSION_STORE_PATH") or None
@@ -50,6 +53,89 @@ def _render_v2_details(state: dict) -> None:
             "pending_question": state.get("pending_question", ""),
             "awaiting_user_input": state.get("awaiting_user_input", False),
         })
+
+
+def _observability_values(state: dict) -> dict:
+    """Build a display-only, content-safe view that also supports pre-V2.3 State."""
+    metrics = state.get("run_metrics")
+    if not isinstance(metrics, dict) or "event_count" not in metrics:
+        candidate = aggregate_run_metrics(state.get("trace_events", []))
+        metrics = candidate if isinstance(candidate, dict) and "event_count" in candidate else {}
+    evidence = state.get("evidence", [])
+    accepted = sum(item.get("status") == "accepted" for item in evidence if isinstance(item, dict))
+    rejected = sum(item.get("status") == "rejected" for item in evidence if isinstance(item, dict))
+    try:
+        validation = validate_answer_evidence(
+            final_answer=state.get("final_answer", ""), evidence=evidence,
+            top_k=state.get("evidence_top_k"), explicit_file_entities=state.get("key_entities", []),
+        )["valid"]
+    except Exception:
+        validation = False
+    return {"run_metrics": metrics, "session_metrics": state.get("session_metrics", {}),
+            "trace_events": state.get("trace_events", []), "accepted": accepted, "rejected": rejected,
+            "citation_valid": validation}
+
+
+def _render_observability(state: dict) -> None:
+    view = _observability_values(state); metrics = view["run_metrics"]
+    with st.expander("运行观测", expanded=False):
+        st.markdown("#### 当前 Run")
+        columns = st.columns(4)
+        values = [
+            ("总耗时 (ms)", f"{float(metrics.get('total_duration_ms', 0) or 0):.3f}"),
+            ("节点数", metrics.get("node_count", 0)), ("工具调用", metrics.get("tool_call_count", 0)),
+            ("LLM 调用", metrics.get("llm_call_count", 0)),
+            ("工具成功/空", f"{metrics.get('tool_success_count', 0)} / {metrics.get('tool_empty_count', 0)}"),
+            ("工具失败/跳过", f"{metrics.get('tool_failed_count', 0)} / {metrics.get('tool_skipped_count', 0)}"),
+            ("LLM 失败", metrics.get("llm_failed_count", 0)),
+            ("Fallback", "是" if metrics.get("fallback_used") else "否"),
+            ("错误数", metrics.get("error_count", 0)), ("重试数", metrics.get("retry_count", 0)),
+            ("Evidence 接纳/拒绝", f"{view['accepted']} / {view['rejected']}"),
+            ("引用验证", "通过" if view["citation_valid"] else "未通过"),
+        ]
+        for index, (label, value) in enumerate(values): columns[index % 4].metric(label, value)
+        for label, event in (("最慢事件", metrics.get("slowest_event")), ("最慢工具", metrics.get("slowest_tool"))):
+            if event:
+                st.caption(f"{label}：{summarize(event.get('event_type', ''), max_length=40)} / "
+                           f"{summarize(event.get('name', ''), max_length=100)} / {float(event.get('duration_ms', 0) or 0):.3f} ms")
+
+        session = view["session_metrics"] if isinstance(view["session_metrics"], dict) else {}
+        totals = session.get("totals", {}) if isinstance(session.get("totals"), dict) else {}
+        runs = session.get("runs", {}) if isinstance(session.get("runs"), dict) else {}
+        st.markdown("#### 当前 Session 累计")
+        st.write(f"运行数：{session.get('run_count', len(runs))} ｜ 总轮次：{state.get('turn_index', 0)} ｜ "
+                 f"累计耗时：{float(totals.get('total_duration_ms', 0) or 0):.3f} ms ｜ "
+                 f"累计工具调用：{totals.get('tool_call_count', 0)} ｜ 累计 LLM 调用：{totals.get('llm_call_count', 0)} ｜ "
+                 f"Fallback 次数：{sum(bool(item.get('fallback_used')) for item in runs.values() if isinstance(item, dict))} ｜ "
+                 f"错误数：{totals.get('error_count', 0)}")
+        if runs:
+            st.markdown("**最近各轮摘要**")
+            for run_id, item in list(runs.items())[-5:]:
+                st.caption(f"{summarize(run_id, max_length=16)}：{float(item.get('total_duration_ms', 0) or 0):.3f} ms，"
+                           f"工具 {item.get('tool_call_count', 0)}，LLM {item.get('llm_call_count', 0)}，错误 {item.get('error_count', 0)}")
+
+        events = view["trace_events"] if isinstance(view["trace_events"], list) else []
+        nodes = [summarize(item.get("name", "unknown"), max_length=80) for item in events
+                 if isinstance(item, dict) and item.get("event_type") == "node"]
+        st.markdown("#### 诊断执行路径")
+        st.code(" → ".join(nodes) if nodes else "暂无节点路径")
+        st.markdown("#### Trace 明细")
+        if not events:
+            st.info("暂无运行事件")
+        for index, event in enumerate(events, 1):
+            if not isinstance(event, dict): continue
+            event_type = summarize(event.get("event_type", "unknown"), max_length=40)
+            name = summarize(event.get("name", "unknown"), max_length=100)
+            status = summarize(event.get("status", "unknown"), max_length=20)
+            duration = float(event.get("duration_ms", 0) or 0)
+            title = f"{index}. {event_type} · {name} · {status} · {duration:.3f} ms"
+            if status == "failed": st.error(f"失败事件：{event_type} / {name}")
+            with st.popover(title):
+                st.json({"event_type": event_type, "name": name, "status": status,
+                         "duration_ms": duration,
+                         "input_summary": summarize(event.get("input_summary", ""), max_length=300),
+                         "output_summary": summarize(event.get("output_summary", ""), max_length=300),
+                         "error": "[REDACTED ERROR]" if event.get("error") else None})
 
 
 st.set_page_config(page_title="工程资料智能排障 Agent", layout="wide")
@@ -120,6 +206,7 @@ if state:
     if state.get("awaiting_user_input"):
         st.warning("当前诊断正在等待你的补充信息，请在下方继续回复。")
     _render_v2_details(state)
+    _render_observability(state)
 else:
     st.info("这是一个新会话。请在下方输入工程问题。")
 
