@@ -4,11 +4,11 @@
     "category": "模糊项目启动问题",
     "question": "项目怎么跑不起来？我不确定应该先看哪里。",
     "expected_task_type": "项目启动问题",
-    "expected_context_enough": true,
+    "expected_context_enough": false,
     "expected_missing_entities": [],
-    "expected_tools": ["scan_project", "retrieve_context"],
-    "expected_matched_files": ["README.md", "requirements.txt"],
-    "expected_answer_keywords": ["启动", "README", "requirements"]
+    "expected_tools": [],
+    "expected_matched_files": [],
+    "expected_answer_keywords": ["启动命令", "错误信息", "运行环境", "目录"]
   },
   {
     "id": "challenge_002_fuzzy_key_error",

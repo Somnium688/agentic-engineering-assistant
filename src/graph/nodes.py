@@ -416,11 +416,26 @@ def plan_task(state: EngineeringAssistantState) -> EngineeringAssistantState:
         ],
     )
     has_general_architecture_intent = _contains_any(question, relation_keywords + trace_keywords)
+    has_project_architecture_intent = _contains_any(
+        question,
+        [
+            "v2 工作流",
+            "evidence pipeline",
+            "evidence 流程",
+            "sqlite 会话恢复",
+            "会话恢复",
+            "哪些模块负责",
+            "哪个模块负责",
+            "模块职责",
+        ],
+    )
 
     if has_module_error:
         task_type = TASK_DEPENDENCY
     elif has_env_intent:
         task_type = TASK_ENV
+    elif has_project_architecture_intent:
+        task_type = TASK_STRUCTURE
     elif has_general_architecture_intent:
         task_type = TASK_GENERAL
     elif _contains_any(question, env_keywords):

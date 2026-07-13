@@ -1,14 +1,22 @@
 from pathlib import Path
 
 
-IGNORED_DIRS = {".git", ".pytest_cache", ".venv", "__pycache__", "chroma_db"}
+IGNORED_DIRS = {
+    ".git", ".pytest_cache", ".venv", "__pycache__", "chroma_db",
+    "outputs", "eval_results",
+}
+IGNORED_PREFIXES = {"docs/upgrade_v2"}
 TEXT_SUFFIXES = {".py", ".md", ".txt", ".example"}
 TEXT_FILENAMES = {"requirements.txt", ".env.example"}
 MAX_MATCHES = 80
 
 
 def _should_skip(path: Path) -> bool:
-    return bool(set(path.parts) & IGNORED_DIRS)
+    normalized = path.as_posix().strip("/")
+    return bool(set(path.parts) & IGNORED_DIRS) or any(
+        normalized == prefix or normalized.startswith(prefix + "/")
+        for prefix in IGNORED_PREFIXES
+    )
 
 
 def _is_text_file(path: Path) -> bool:

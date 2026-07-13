@@ -55,8 +55,13 @@ def _classify_content(content: str) -> tuple[str, ErrorInfo | None]:
     diagnostic_prefix = "\n".join(stripped.splitlines()[:8])
     is_vector_failure = "向量知识库检索失败：" in diagnostic_prefix or "未找到 Chroma 向量库" in diagnostic_prefix
     if any(first_line.startswith(marker) for marker in ERROR_MARKERS) or is_vector_failure:
+        lowered = diagnostic_prefix.lower()
+        error_type = "timeout" if "timeout" in lowered else (
+            "backend_unavailable" if "未找到 chroma" in lowered or "backend_unavailable" in lowered
+            else "tool_error"
+        )
         error: ErrorInfo = {
-            "error_type": "tool_error",
+            "error_type": error_type,
             "message": first_line or "工具执行失败",
             "recoverable": True,
             "source": "tool_executor",
@@ -73,6 +78,7 @@ def execute_tool(
     parameters: dict[str, Any],
     previous_results: list[ToolResult] | None = None,
     *, trace_events: list | None = None, trace_context: dict[str, str] | None = None,
+    skip_reason: str | None = None,
 ) -> ToolResult:
     trace = None
     try:
@@ -83,6 +89,18 @@ def execute_tool(
     started_at = _now()
     started = perf_counter()
     previous_results = previous_results or []
+    if skip_reason:
+        result = {
+            "tool_name": tool_name, "parameters": parameters, "status": "skipped",
+            "content": f"vector RAG skipped: {skip_reason}", "matched_sources": [],
+            "error": None, "started_at": started_at, "finished_at": _now(),
+            "duration_ms": round((perf_counter() - started) * 1000, 3),
+        }
+        if trace is not None:
+            trace_events[:] = append_trace_event(
+                trace_events, finish_event(trace, {"skip_reason": skip_reason}, status="skipped")
+            )
+        return result
     key = tool_call_key(tool_name, parameters)
     if any(tool_call_key(item["tool_name"], item["parameters"]) == key for item in previous_results):
         finished_at = _now()

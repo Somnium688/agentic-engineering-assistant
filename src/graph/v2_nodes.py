@@ -13,7 +13,7 @@ from src.evidence import (
 from src.evidence.validation import validate_answer_evidence
 from src.llm.client import call_llm
 from src.models.diagnosis import EvidenceItem, InvestigationStep
-from src.retrieval import rag_result_to_evidence
+from src.retrieval import tool_result_to_evidence
 from src.tools.executor import execute_tool
 from src.observability.trace import append_trace_event, fail_event, finish_event, start_event
 
@@ -62,25 +62,40 @@ def classify_fault(state: EngineeringAssistantState) -> EngineeringAssistantStat
 def check_information(state: EngineeringAssistantState) -> EngineeringAssistantState:
     question = state.get("normalized_question", "").lower()
     technical_token = bool(re.search(r"[a-z][a-z0-9_.-]{2,}", question, re.I))
-    classified_actionable = state.get("fault_category") in {
-        TASK_DEPENDENCY, TASK_ENV, TASK_STARTUP, TASK_STRUCTURE, TASK_LOG, TASK_DOC_QA,
-    }
+    category = state.get("fault_category")
+    directly_investigable = category in {TASK_STRUCTURE, TASK_DOC_QA}
     actionable = bool(
         state.get("answered_pending_question") or
         state.get("key_entities") or state.get("symptoms") or
-        classified_actionable or technical_token or
+        directly_investigable or technical_token or
         any(term in question for term in ("requirements", ".env", "api_key", "readme", "python -m", "streamlit", "traceback", "docker", "config", "workflow", "state.py", "nodes.py", "向量", "仿真", "工程", "资料", "日志", "项目功能", "主要功能", "架构"))
     )
     vague_device = any(term in question for term in ("设备坏了", "机器坏了", "不能用了", "有问题怎么办"))
     missing: list[str] = []
     if not question:
         missing.append("具体问题描述")
+    elif category == TASK_STARTUP and not state.get("answered_pending_question"):
+        has_command = bool(re.search(r"(?:python|streamlit|uvicorn|flask|docker|npm|poetry|pytest)\s+[^，。；\n]+", question, re.I))
+        has_error = any(term in question for term in ("traceback", "error:", "exception", "modulenotfounderror", "no module named"))
+        environment_keywords = state.get("environment", {}).get("keywords", [])
+        has_environment = bool(environment_keywords or re.search(r"python\s*\d|windows|linux|macos|venv|conda", question, re.I))
+        has_working_directory = bool(re.search(r"(?:执行目录|运行目录|工作目录|cwd|目录)\s*[:：为是]?\s*[^，。；\n]+", question, re.I))
+        # A concrete command, error, environment, or directory gives the project a
+        # usable investigation anchor. With none of them, only the user can supply
+        # the runtime facts, so do not infer them from the repository.
+        if not any((has_command, has_error, has_environment, has_working_directory, state.get("key_entities"))):
+            missing.extend([
+                "实际启动命令",
+                "完整错误信息或 Traceback",
+                "运行环境（操作系统、Python/运行时版本和虚拟环境）",
+                "执行命令时所在目录",
+            ])
     elif vague_device or not actionable:
         missing.extend(["设备或软件类型", "具体现象或完整错误信息", "复现步骤和运行环境"])
     needs = bool(missing)
     clarification = ""
     if needs:
-        clarification = "请补充以下信息：\n" + "\n".join(f"- {item}" for item in missing[:3])
+        clarification = "请补充以下信息：\n" + "\n".join(f"- {item}" for item in missing)
     return {
         **state, "missing_information": missing, "needs_clarification": needs,
         "clarification_question": clarification, "node_history": _visit(state, "check_information"),
@@ -95,6 +110,7 @@ def ask_clarification(state: EngineeringAssistantState) -> EngineeringAssistantS
     question = state.get("clarification_question") or "请补充具体故障现象、错误信息和运行环境。"
     return {
         **state, "context_enough": False, "needs_clarification": True,
+        "confidence": 0.1,
         "clarification_question": question,
         "final_answer": f"当前信息不足，暂不执行项目扫描或知识库检索。\n\n{question}",
         "node_history": _visit(state, "ask_clarification"),
@@ -109,6 +125,10 @@ def _step(index: int, objective: str, tool_name: str, parameters: dict[str, Any]
 def build_investigation_plan(state: EngineeringAssistantState) -> EngineeringAssistantState:
     category = state.get("fault_category")
     question = state.get("normalized_question", state.get("user_question", ""))
+    architecture_responsibility_query = any(
+        term in question.lower()
+        for term in ("v2 工作流", "evidence pipeline", "evidence 流程", "sqlite 会话恢复", "会话恢复")
+    )
     plans: dict[str, list[InvestigationStep]] = {
         TASK_DEPENDENCY: [_step(1, "读取依赖声明", "read_text_file", {"file_path": "requirements.txt"}),
                           _step(2, "搜索导入与报错模块", "search_code_files", {"keyword": state.get("environment", {}).get("missing_module") or "import "}),
@@ -124,12 +144,20 @@ def build_investigation_plan(state: EngineeringAssistantState) -> EngineeringAss
                        _step(4, "读取依赖声明", "read_text_file", {"file_path": "requirements.txt"}),
                        (_step(5, "检索启动排障经验", "search_knowledge_base", {"query": question}) if "docker" in question.lower()
                         else _step(5, "读取问题指向的入口", "read_text_file", {"file_path": "tests/eval_agent.py" if "tests.eval_agent" in question.lower() else "streamlit_app.py"}))],
-        TASK_STRUCTURE: [_step(1, "读取 State 定义", "read_text_file", {"file_path": "src/graph/state.py"}),
+        TASK_STRUCTURE: ([_step(1, "读取 V2 工作流定义", "read_text_file", {"file_path": "src/graph/workflow.py"}),
+                         _step(2, "读取 V2 节点职责", "read_text_file", {"file_path": "src/graph/v2_nodes.py"}),
+                         _step(3, "扫描 Evidence 模块", "scan_project_tree", {"root_dir": "src/evidence"}),
+                         _step(4, "读取 SQLite 会话存储", "read_text_file", {"file_path": "src/storage/session_store.py"}),
+                         _step(5, "读取 Agent 服务与恢复编排", "read_text_file", {"file_path": "src/agent/service.py"}),
+                         _step(6, "读取正式工作流文档", "read_text_file", {"file_path": "docs/workflow.md"}),
+                         _step(7, "读取正式 Evidence 文档", "read_text_file", {"file_path": "docs/evidence_pipeline.md"}),
+                         _step(8, "读取正式会话恢复文档", "read_text_file", {"file_path": "docs/multiturn_sessions.md"})]
+                        if architecture_responsibility_query else
+                        [_step(1, "读取 State 定义", "read_text_file", {"file_path": "src/graph/state.py"}),
                          _step(2, "读取节点定义", "read_text_file", {"file_path": "src/graph/nodes.py"}),
                          _step(3, "读取工作流定义", "read_text_file", {"file_path": "src/graph/workflow.py"}),
-                         _step(4, "读取 CLI 入口", "read_text_file", {"file_path": "src/main.py"})],
-        TASK_DOC_QA: [_step(1, "读取项目说明", "read_text_file", {"file_path": "README.md"}),
-                      _step(2, "检索外部资料", "search_vector_knowledge_base", {"query": question, "top_k": 3})],
+                         _step(4, "读取 CLI 入口", "read_text_file", {"file_path": "src/main.py"})]),
+        TASK_DOC_QA: [_step(1, "读取项目说明", "read_text_file", {"file_path": "README.md"})],
         TASK_LOG: [_step(1, "搜索日志处理线索", "search_code_files", {"keyword": "Traceback"}),
                    _step(2, "检索日志排障经验", "search_knowledge_base", {"query": question})],
         TASK_GENERAL: [_step(1, "扫描项目结构", "scan_project_tree", {"root_dir": "."}),
@@ -166,30 +194,56 @@ def execute_investigation(state: EngineeringAssistantState) -> EngineeringAssist
     compatibility_name = compatibility_names.get(state.get("fault_category"))
     if compatibility_name and compatibility_name not in history:
         history.append(compatibility_name)
+
+    def vector_skip_reason() -> str:
+        question = state.get("normalized_question", state.get("user_question", "")).lower()
+        external_knowledge = any(term in question for term in (
+            "802.11", "sbx", "sb3500", "receiver", "simulation", "仿真", "外部",
+            "行业", "操作规范", "工程知识", "知识库", "资料里", "rag 项目", "chroma",
+        ))
+        if external_knowledge:
+            return ""
+        if state.get("fault_category") in {TASK_STRUCTURE, TASK_DOC_QA} or state.get("key_entities"):
+            return "task_does_not_require_external_knowledge"
+        project_evidence = [
+            entry for entry in evidence
+            if entry.get("source_type") == "project"
+            and not entry.get("metadata", {}).get("auxiliary")
+        ]
+        if project_evidence:
+            return "sufficient_project_evidence"
+        return ""
+
     for index, item in enumerate(plan):
         if budget.get("tool_calls_used", 0) >= budget.get("max_tool_calls", 8):
             item["status"] = "skipped"; item["result_summary"] = "执行预算已耗尽"; continue
         item["status"] = "running"
+        skip_reason = vector_skip_reason() if item["tool_name"] == "search_vector_knowledge_base" else ""
         result = execute_tool(item["tool_name"], item["parameters"], results,
                               trace_events=state.get("trace_events"),
-                              trace_context={key: state.get(key, "") for key in ("run_id", "session_id", "turn_id")})
+                              trace_context={key: state.get(key, "") for key in ("run_id", "session_id", "turn_id")},
+                              skip_reason=skip_reason or None)
         results.append(result); history.append(item["tool_name"])
         if result["status"] != "skipped": budget["tool_calls_used"] = budget.get("tool_calls_used", 0) + 1
         item["status"] = "done" if result["status"] in ("success", "empty") else result["status"]
-        item["result_summary"] = result["content"][:240] if result["content"] else (result["error"] or {}).get("message", "")
+        item["result_summary"] = (
+            skip_reason if result["status"] == "skipped" and skip_reason
+            else result["content"][:240] if result["content"]
+            else (result["error"] or {}).get("message", "")
+        )
         if result["error"]: errors.append(result["error"])
         if result["status"] == "success":
             field = _context_field(item["tool_name"])
             contexts[field] = (contexts[field] + f"\n\n## {item['objective']}\n{result['content']}").strip()
-            rag_evidence = rag_result_to_evidence(result, [state.get("fault_category", "")])
-            sources = ([entry["source"] for entry in rag_evidence]
-                       if rag_evidence else result["matched_sources"] or [item["tool_name"]])
+            adapted_evidence = tool_result_to_evidence(result, [state.get("fault_category", "")])
+            sources = ([entry["source"] for entry in adapted_evidence]
+                       if adapted_evidence else result["matched_sources"] or [item["tool_name"]])
             for source in sources:
                 if source not in matched: matched.append(source)
-            if rag_evidence:
-                for entry in rag_evidence:
+            if adapted_evidence:
+                for entry in adapted_evidence:
                     entry["metadata"].update({"tool_name": item["tool_name"], "step_id": item["step_id"]})
-                evidence.extend(rag_evidence)
+                evidence.extend(adapted_evidence)
                 continue
             for source in sources:
                 ev: EvidenceItem = {"evidence_id": str(uuid4()), "source_type": _source_type(item["tool_name"]),

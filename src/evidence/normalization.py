@@ -48,6 +48,12 @@ def _duplicates(left: EvidenceItem, right: EvidenceItem) -> bool:
     left_source, right_source = normalize_source(left["source"]), normalize_source(right["source"])
     left_locator, right_locator = normalize_locator(left.get("locator")), normalize_locator(right.get("locator"))
     left_content, right_content = normalize_content(left["content"]), normalize_content(right["content"])
+    atomic_project_fragment = (
+        left.get("metadata", {}).get("atomic_project_fragment") is True
+        or right.get("metadata", {}).get("atomic_project_fragment") is True
+    )
+    if atomic_project_fragment and left_source != right_source:
+        return False
     if left_content and left_content == right_content:
         return True
     if left_source and left_source == right_source:

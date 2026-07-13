@@ -1,6 +1,7 @@
 from pathlib import Path
 
-from src.agent.service import build_initial_state, get_compiled_workflow
+from src.agent.service import build_initial_state, get_compiled_workflow, run_diagnosis
+from src.graph.nodes import TASK_DEPENDENCY, TASK_STRUCTURE
 from src.graph.v2_nodes import (
     build_investigation_plan,
     check_information,
@@ -29,7 +30,47 @@ def test_initial_state_contains_v1_and_v2_fields() -> None:
 
 def test_dependency_error_does_not_request_clarification() -> None:
     state = check_information(_prepared("ModuleNotFoundError: No module named 'dotenv'"))
+    assert state["fault_category"] == TASK_DEPENDENCY
     assert state["needs_clarification"] is False
+
+
+def test_vague_startup_requests_details_without_tool_or_llm_calls(monkeypatch) -> None:
+    def unexpected_call(*args, **kwargs):
+        raise AssertionError("clarification path must not call tools or LLM")
+
+    monkeypatch.setattr("src.graph.v2_nodes.execute_tool", unexpected_call)
+    monkeypatch.setattr("src.graph.v2_nodes.call_llm", unexpected_call)
+    result = run_diagnosis("我的项目启动失败了，帮我排查")
+
+    assert result["fault_category"] != TASK_DEPENDENCY
+    assert result["needs_clarification"] is True
+    assert result["context_enough"] is False
+    assert result["confidence"] <= 0.2
+    assert result["investigation_plan"] == []
+    assert result["tool_history"] == []
+    assert result["tool_results"] == []
+    assert {"实际启动命令", "完整错误信息或 Traceback", "执行命令时所在目录"} <= set(result["missing_information"])
+
+
+def test_project_architecture_classification_and_targeted_plan() -> None:
+    question = "解释当前项目的 V2 工作流、Evidence pipeline 和 SQLite 会话恢复分别由哪些模块负责"
+    state = _prepared(question)
+    assert state["fault_category"] == TASK_STRUCTURE
+
+    checked = check_information(state)
+    assert checked["needs_clarification"] is False
+    planned = build_investigation_plan(checked)
+    parameters = [step["parameters"] for step in planned["investigation_plan"]]
+    serialized = repr(parameters).lower()
+
+    for path in (
+        "src/graph/workflow.py", "src/graph/v2_nodes.py", "src/evidence",
+        "src/storage/session_store.py", "src/agent/service.py", "docs/workflow.md",
+        "docs/evidence_pipeline.md", "docs/multiturn_sessions.md",
+    ):
+        assert path in serialized
+    assert "requirements.txt" not in serialized
+    assert "import " not in serialized
 
 
 def test_vague_device_problem_requests_clarification() -> None:
