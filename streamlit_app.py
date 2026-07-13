@@ -8,6 +8,7 @@ from src.utils.history_manager import save_run_outputs
 from src.evidence.validation import validate_answer_evidence
 from src.observability.metrics import aggregate_run_metrics
 from src.observability.trace import summarize
+from src.core.version import APP_NAME, APP_VERSION
 
 
 SESSION_STORE_PATH = os.getenv("AGENT_SESSION_STORE_PATH") or None
@@ -138,7 +139,7 @@ def _render_observability(state: dict) -> None:
                          "error": "[REDACTED ERROR]" if event.get("error") else None})
 
 
-st.set_page_config(page_title="工程资料智能排障 Agent", layout="wide")
+st.set_page_config(page_title=f"{APP_NAME} v{APP_VERSION}", layout="wide")
 st.session_state.setdefault("current_session_id", None)
 st.session_state.setdefault("current_state", None)
 
@@ -189,7 +190,7 @@ with st.sidebar:
     st.caption(f"session_id：{st.session_state.current_session_id or '新会话'}")
     st.caption(f"turn_index：{current.get('turn_index', 0)}")
 
-st.title("工程资料智能排障 Agent")
+st.title(f"{APP_NAME} v{APP_VERSION}")
 state = st.session_state.current_state
 
 if state:

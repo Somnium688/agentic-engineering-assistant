@@ -1,51 +1,47 @@
-# 面试问答
+# 面试问答速记
 
-## 1. 为什么用 LangGraph？
+> Agentic Engineering Assistant 2.3.0
 
-因为这个项目需要多步骤、多工具、可路由的 Agent 流程。用户问题进来后，系统可能需要先扫描项目，再搜索源码，再读取文件，再检索知识库，最后才能回答。LangGraph 可以把这些步骤建模为节点，把判断逻辑建模为条件边，把中间结果保存在 State 中，比单次 LLM 调用或简单 Chain 更可控。
+## 1. 项目是什么？
 
-## 2. State 中保存什么？
+基于 LangGraph 的本地工程排障 Agent。它生成 Investigation Plan，调用项目与 RAG 工具，把 ToolResult 统一成 EvidenceItem，再依据 accepted Evidence 回答或追问。
 
-State 保存用户问题、历史消息、项目扫描结果、源码搜索结果、文件读取结果、本地知识库检索结果、Chroma 检索结果、`context_enough`、`missing_entities`、最终回答和报告相关信息。这样每个节点都能看到已有证据，并决定下一步是否还需要补充上下文。
+## 2. 为什么用 LangGraph？
 
-## 3. 工具节点如何设计？
+流程包含结构化 State、多个可观察节点和两个条件分支：信息不足时追问，Evidence 足够时回答。LangGraph 比把逻辑塞进单个 Prompt 更便于测试和追踪。
 
-工具节点按工程能力拆分。项目扫描节点获取目录结构和模块分布；源码搜索节点根据关键词定位相关文件；文件读取节点读取具体文件内容作为证据；本地知识库节点检索项目说明和经验材料；Chroma 检索节点读取第一个 RAG 项目的外部向量库；生成节点基于证据生成回答和 Markdown 报告。
+## 3. 当前主工作流是什么？
 
-这样的设计让工具负责事实收集，LLM 负责表达和总结。
+`normalize_request -> classify_fault -> check_information -> build_investigation_plan -> execute_investigation -> evaluate_evidence -> generate_answer_v2`。`check_information` 和 `evaluate_evidence` 都可能转到 `ask_clarification`。旧 V1 route/rewrite 图只保留回滚，不是默认主链。
 
-## 4. 条件边如何路由？
+## 4. ToolResult 和 EvidenceItem 有什么区别？
 
-条件边根据 State 做判断。如果项目结构不足，就走扫描；如果需要代码证据，就走搜索和读取；如果需要背景知识，就走本地知识库或 Chroma；如果 `context_enough` 为真，就进入最终生成；如果仍存在 `missing_entities`，则继续补充上下文或在最终回答中明确说明限制。
+ToolResult 描述一次工具执行及 success/empty/failed/skipped 状态；EvidenceItem 描述可用于诊断的来源、位置、内容、相关度、状态和 citation。失败 ToolResult 不会成为有效 Evidence。
 
-## 5. 如何避免 Agent 胡编？
+## 5. 如何降低幻觉？
 
-主要靠两层机制。第一是 `context_enough`，它要求 Agent 判断现有上下文是否足够回答，证据不足时不直接生成最终结论。第二是 `missing_entities`，它记录问题中没有被证据覆盖的关键实体，最终回答必须受这些缺失信息约束，不能把推测写成确定事实。
+Evidence 先规范化去重，再按来源、工具状态、实体匹配和相关度过滤，随后确定性排序。Prompt 默认只使用 accepted top 8，答案引用 `E1...En`，validation 检查引用存在、状态和范围；不足时追问。
 
-## 6. Chroma 向量库如何接入？
+## 6. 多轮如何实现？
 
-Chroma 向量库由第一个 RAG 项目构建。当前 Agent 项目通过 `.env` 中的 `VECTOR_RAG_CHROMA_DIR=../rag_agent_knowledge_assistant/data/chroma` 读取外部持久化目录，通过 `VECTOR_RAG_COLLECTION_NAME=knowledge_base` 指定集合。这样当前 Agent 不负责重复构建知识库，而是把外部向量库作为可选工具接入工作流。
+Session State 保存 messages、turn/run 链、累计症状与环境、确认事实、排除原因和待回答问题。新输入通过字段级合并进入同一 session，不是单轮历史展示。
 
-## 7. 为什么区分 regression 和 challenge？
+## 7. 如何持久化和恢复？
 
-regression 用于验证核心能力不退化，例如项目扫描、源码搜索、文件读取、检索和报告保存。challenge 用于测试更复杂或更模糊的问题，例如边界问题、上下文不足、多工具协作和防胡编能力。二者分开后，既能保证稳定性，也能衡量 Agent 的能力上限。
+SQLite 每个 session 保存最新完整 State。Streamlit 列出最近会话，用户可手动恢复或删除；不会自动恢复，也不是分布式数据库。
 
-## 8. 如何证明 Agent 效果？
+## 8. 可观测性做了什么？
 
-可以从三方面证明：第一，展示工具链路，说明回答前调用了哪些工具以及证据来自哪里；第二，展示评估结果，regression 约 25 条、challenge 约 14 条，目前通过率均约 90% 以上；第三，展示历史记录和 Markdown 报告，说明回答过程可回看、可复盘、可展示。具体评估结果以本地运行 `python -m tests.eval_agent --mode all` 为准。
+TraceEvent 记录 workflow、node、tool、LLM、storage 的状态与耗时；RunMetrics 汇总单轮，SessionMetrics 汇总多轮。页面展示节点顺序、工具耗时和失败/fallback。
 
-## 9. 项目和第一个 RAG 项目有什么关系？
+## 9. 如何评测？
 
-第一个 RAG 项目是知识库构建项目，负责文档处理、切分、embedding 和 Chroma 持久化。当前项目是 Agent 应用项目，负责 LangGraph 编排、工具调用、防胡编、页面交互、历史记录、报告生成和评估。两个项目通过 Chroma 目录连接，但当前 Agent 可以独立运行。
+pytest 当前 108 passed；regression 25/25；challenge 14/14。评测还统计工具、耗时、fallback、Evidence 和 citation 指标。这是固定离线用例结果，不是生产准确率。
 
-## 10. 没有外部 Chroma 时还能运行吗？
+## 10. 最大限制是什么？
 
-可以。没有外部 Chroma 时，Agent 仍可使用项目扫描、源码搜索、文件读取、本地知识库和 LLM 报告生成。只是涉及外部知识库增强的问题时，回答会受到可用上下文限制。
+工具计划与 Evidence 排序仍含启发式规则；citation validation 不是语义蕴含；只有本地 SQLite 和 Streamlit，没有 FastAPI、Docker、LangSmith、分布式存储或实时 Trace。
 
-## 11. 这个项目最能体现什么能力？
+## 11. 一分钟介绍
 
-它体现了 Agent 工程化能力：不是只会调模型，而是会设计 State、工具节点、条件边、检索接入、防胡编机制、评估体系和可展示页面。它也体现了把 RAG 项目升级为可交互工程助手的完整实践。
-
-## 12. 面试中如何用 1 分钟介绍？
-
-我做了一个基于 LangGraph 的工程资料智能排障 Agent。它能根据用户问题自动扫描项目、搜索源码、读取文件、查本地知识库，并接入另一个 RAG 项目构建好的 Chroma 向量库。为了避免模型胡编，我设计了 `context_enough` 判断上下文是否足够，并用 `missing_entities` 记录缺失的关键实体。项目还提供 Streamlit 页面、历史记录和 Markdown 报告保存，并用 regression 和 challenge 两套评估分别验证基础能力和复杂边界问题处理能力。
+我把普通 RAG 升级成了工程排障工作流：LangGraph 先分析信息并生成调查计划，工具执行结果统一转换成 Evidence，经过过滤、排序和引用校验后再交给 LLM；证据不足则追问。系统支持真正的多轮 State、SQLite checkpoint 和 Streamlit 手动恢复，并用 Trace、运行指标、pytest 与两套离线评测形成闭环。

@@ -6,11 +6,13 @@ from pathlib import Path
 from typing import Any
 
 from src.models.session import ensure_session_fields
+from src.core.config import DEFAULT_SESSION_DB_PATH
+from src.core.version import STATE_SCHEMA_VERSION
 
 
-CURRENT_SUPPORTED_SCHEMA = "2.3"
+CURRENT_SUPPORTED_SCHEMA = STATE_SCHEMA_VERSION
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_SESSION_DB = PROJECT_ROOT / "outputs" / "sessions" / "sessions.db"
+DEFAULT_SESSION_DB = DEFAULT_SESSION_DB_PATH
 _RUNTIME_KEYS = {"compiled_graph", "graph", "client", "llm_client", "embedding_client"}
 _SECRET_KEY = re.compile(r"(?:api[_-]?key|access[_-]?token|secret|password)$", re.I)
 _SECRET_LINE = re.compile(r"(?im)^([A-Z][A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD)\s*[:=]\s*).*$")

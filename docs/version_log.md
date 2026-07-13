@@ -1,88 +1,50 @@
-# 版本日志
+# 版本演进摘要
 
-## V0.1 - Agent 原型
+> 本文件用于求职与项目讲解，不替代 `docs/upgrade_v2/` 中按任务保存的详细历史记录。当前应用版本为 2.3.0。
 
-- 搭建基础工程助手雏形。
-- 完成基础 LLM 问答能力。
-- 明确项目目标：面向工程资料理解和排障问答。
+## V1：可运行工程问答原型
 
-## V0.2 - 项目扫描
+- 建立项目扫描、代码搜索、文件读取、本地知识库与外部 Chroma 工具。
+- 用 LangGraph V1 条件路由组织工具调用、上下文判断和有限查询改写。
+- 提供 CLI、Streamlit、JSONL 历史、Markdown 报告和初版离线评测。
 
-- 增加项目目录扫描能力。
-- Agent 可以获取项目结构和模块分布。
-- 为源码搜索、文件读取和架构分析提供上下文。
+V1 graph 目前只作为显式回滚兼容保留，不是默认主流程。
 
-## V0.3 - 源码搜索
+## V2.0：结构化诊断工作流
 
-- 增加源码关键词搜索能力。
-- 支持根据用户问题定位相关代码、配置和文档。
-- 回答开始从真实项目文件中获取证据。
+- 默认切换为 `normalize -> classify -> information check -> plan -> execute -> evidence evaluation -> answer/clarification`。
+- 引入 Diagnosis State、Investigation Plan、ToolResult、工具 registry/executor 与运行预算。
+- 明确信息不足追问、工具失败隔离和规则型 LLM fallback。
 
-## V0.4 - 文件读取
+## V2.1：Evidence Pipeline
 
-- 增加关键文件读取能力。
-- Agent 可以读取源码细节，支撑更具体的工程分析。
-- 初步形成“定位文件 + 读取证据 + 总结回答”的流程。
+- 将项目、本地知识库和 Chroma 结果统一为 EvidenceItem。
+- 实现 Evidence 规范化、去重、可解释过滤、确定性排序和稳定 citation ID。
+- Prompt 仅使用 accepted top-k；增加 citation validation 和离线一致性评测。
 
-## V0.5 - 本地知识库检索
+## V2.2：多轮会话与 Checkpoint
 
-- 增加本地知识库。
-- 保存项目背景、工程说明、面试材料和经验知识。
-- 支持结合项目资料回答架构、设计和汇报类问题。
+- 增加 messages、turn/run 链和累计诊断事实等 Session State。
+- 支持继续上一轮 State，保留 Evidence 和 citation 语义。
+- 使用 SQLite 保存每个 session 的最新完整 State，兼容旧 schema。
+- Streamlit 支持最近会话列表、手动恢复与删除。
 
-## V0.6 - LangGraph 工作流
+## V2.3：Trace、指标与评测
 
-- 引入 LangGraph。
-- 使用节点组织扫描、搜索、读取、检索和生成流程。
-- 使用 State 保存工具输出和中间判断。
+- 引入 TraceEvent，覆盖 workflow、node、tool、LLM、storage 等事件。
+- 聚合 RunMetrics 和 SessionMetrics，并在 Streamlit 展示运行观测信息。
+- 离线评测增加耗时、工具失败、fallback、Evidence 和 citation 等指标。
 
-## V0.7 - 条件边与工具路由
+## V2.4：配置、文档与低风险清理
 
-- 增加条件边路由。
-- 根据 State 判断下一步调用哪个工具。
-- 提升多工具协作的可控性。
+- 统一应用版本 2.3.0、State schema、评测报告 schema 和默认配置来源。
+- 更新 README、架构、工作流、Evidence、多轮、可观测性及求职材料。
+- 审计目录并清理缓存、一次性日志和经哈希确认的重复评测副本。
 
-## V0.8 - Streamlit 页面
+## 当前验证与边界
 
-- 增加 Streamlit 交互界面。
-- 支持用户输入问题并查看 Agent 回答。
-- 项目具备可演示能力。
+- pytest：108 passed
+- regression：25/25
+- challenge：14/14
 
-## V0.9 - 历史记录保存
-
-- 增加历史记录保存。
-- 保存用户问题和 Agent 回答。
-- 支持复盘交互过程和分析效果。
-
-## V1.0 - Markdown 报告保存
-
-- 增加 Markdown 报告生成与保存。
-- 支持将分析结果沉淀为文档。
-- 强化面试展示和项目汇报能力。
-
-## V1.1 - regression 评估体系
-
-- 建立 regression 核心回归测试。
-- 覆盖项目扫描、源码搜索、文件读取、检索和报告保存。
-- 当前 regression 约 25 条，通过率约 90% 以上。
-
-## V1.2 - challenge 评估体系
-
-- 建立 challenge 模糊和边界问题测试。
-- 覆盖复杂问题、多工具协作、上下文不足和防胡编场景。
-- 当前 challenge 约 14 条，通过率约 90% 以上。
-
-## V1.3 - 外部 Chroma 接入与防胡编增强
-
-- 接入第一个 RAG 项目的 Chroma 向量库。
-- 通过 `VECTOR_RAG_CHROMA_DIR` 读取外部 `data/chroma`。
-- 增加 `context_enough` 上下文充分性判断。
-- 增加 `missing_entities` 缺失实体记录，降低胡编风险。
-
-## V1.4 - 最终工程化整理与文档完善
-
-- 完善 README、项目总结、面试问答、版本日志和简历描述。
-- 明确当前项目是正式独立 Agent 项目。
-- 梳理第一个 RAG 项目与当前 Agent 项目的关系。
-- 统一说明本地知识库、外部 Chroma、评估体系、历史记录和 Markdown 报告。
-- 检查 `.env.example` 和 `.gitignore`，为独立仓库保存做准备。
+上述结果是当前固定测试集记录，不代表生产准确率。当前没有 FastAPI、Docker、分布式数据库、LangSmith 或实时流式 Trace；页面会话恢复需要用户显式操作。

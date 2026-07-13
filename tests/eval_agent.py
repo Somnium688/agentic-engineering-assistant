@@ -8,13 +8,14 @@ from src.agent.service import build_initial_state, get_compiled_workflow
 from src.evidence.validation import validate_answer_evidence
 from src.observability.metrics import aggregate_run_metrics
 from src.observability.trace import summarize
+from src.core.version import APP_VERSION, EVALUATION_REPORT_SCHEMA_VERSION
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CASES_PATH = PROJECT_ROOT / "tests" / "eval_cases.json"
 CHALLENGE_CASES_PATH = PROJECT_ROOT / "tests" / "challenge_cases.json"
 RESULTS_DIR = PROJECT_ROOT / "eval_results"
-REPORT_SCHEMA_VERSION = "2.3"
+REPORT_SCHEMA_VERSION = EVALUATION_REPORT_SCHEMA_VERSION
 
 
 def _safe_report_value(value: Any) -> Any:
@@ -259,7 +260,7 @@ def build_report(case_results: list[dict[str, Any]], mode: str) -> dict[str, Any
     evaluation_metrics = aggregate_evaluation_metrics(case_results)
 
     return {
-        "schema_version": REPORT_SCHEMA_VERSION,
+        "schema_version": REPORT_SCHEMA_VERSION, "app_version": APP_VERSION,
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "mode": mode,
         "timestamp": datetime.now().isoformat(timespec="seconds"),
@@ -362,7 +363,7 @@ def run_mode(app: Any, mode: str) -> dict[str, Any]:
 def save_all_report(reports: list[dict[str, Any]]) -> None:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     all_report = {
-        "schema_version": REPORT_SCHEMA_VERSION,
+        "schema_version": REPORT_SCHEMA_VERSION, "app_version": APP_VERSION,
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "mode": "all",
         "timestamp": datetime.now().isoformat(timespec="seconds"),

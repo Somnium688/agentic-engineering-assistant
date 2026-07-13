@@ -7,7 +7,9 @@ from uuid import uuid4
 
 from src.observability.models import EventType, TraceEvent
 
-MAX_SUMMARY_LENGTH = 500
+from src.core.config import DEFAULT_TRACE_SUMMARY_LIMIT
+
+MAX_SUMMARY_LENGTH = DEFAULT_TRACE_SUMMARY_LIMIT
 _SECRET_KEY = re.compile(r"(?:api[_-]?key|token|secret|password|authorization)", re.I)
 _SECRET_VALUE = re.compile(r"(?i)((?:api[_-]?key|token|secret|password|authorization)\s*[:=]\s*)(?:bearer\s+)?[^\s,;]+")
 _BEARER = re.compile(r"(?i)bearer\s+[a-z0-9._~+/=-]+")

@@ -1,9 +1,10 @@
 from src.agent.service import run_diagnosis
 from src.utils.history_manager import save_run_outputs
+from src.core.version import APP_NAME, APP_VERSION
 
 
 def main() -> None:
-    print("Agentic Engineering Assistant V1.3.1")
+    print(f"{APP_NAME} v{APP_VERSION}")
     user_question = input("请输入一个工程报错或排障问题：").strip()
 
     if not user_question:

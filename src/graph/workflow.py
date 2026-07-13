@@ -50,7 +50,7 @@ def _traced_node(name, function):
 
 
 def build_v1_workflow():
-    """Build and compile the V1.3.1 dynamic engineering assistant workflow."""
+    """Build and compile the legacy dynamic engineering assistant workflow."""
     workflow = StateGraph(EngineeringAssistantState)
 
     workflow.add_node("plan_task", plan_task)

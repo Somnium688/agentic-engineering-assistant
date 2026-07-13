@@ -2,6 +2,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from src.core.version import APP_NAME, APP_VERSION
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -26,6 +27,8 @@ def _preview(value: Any, max_chars: int = MAX_PREVIEW_CHARS) -> str:
 
 def _record_from_state(state: dict[str, Any], timestamp: str) -> dict[str, Any]:
     return {
+        "app_name": APP_NAME,
+        "app_version": APP_VERSION,
         "schema_version": state.get("schema_version", "1.0"),
         "run_id": state.get("run_id", ""),
         "session_id": state.get("session_id", ""),
@@ -96,6 +99,8 @@ def save_markdown_report(state: dict) -> str:
     report_path = REPORTS_DIR / f"report_{timestamp}.md"
 
     content = f"""# Agent 工程排障分析报告
+
+App: {APP_NAME} v{APP_VERSION}
 
 生成时间：{timestamp}
 

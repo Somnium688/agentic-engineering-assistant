@@ -1,227 +1,206 @@
 # Agentic Engineering Assistant
 
-Agentic Engineering Assistant 是一个基于 LangGraph 的工程资料智能排障 Agent。它面向真实工程项目，能够扫描项目结构、搜索源码、读取文件、检索本地知识库，并可接入第一个 RAG 项目构建的 Chroma 向量库，最终生成有证据约束的问答结果和 Markdown 报告。
+当前应用版本：**2.3.0**
 
-当前仓库是正式独立 Agent 项目，可以单独配置、运行和评估。外部 Chroma 向量库是可选增强能力；即使没有外部 Chroma，Agent 仍可使用项目扫描、源码搜索、文件读取、本地知识库检索和 LLM 报告生成。
+Agentic Engineering Assistant 是一个面向本地工程项目理解与排障的 LangGraph Agent。它把问题规范化、故障分类、信息完整性检查、调查计划、工具执行、Evidence 评估和受证据约束的回答组织成可复盘工作流，并提供 CLI、Streamlit、多轮会话、SQLite checkpoint、运行 Trace 和离线评测。
 
-## 项目背景
+## 核心能力
 
-普通 RAG 项目擅长从知识库中检索资料，但工程排障和项目理解还需要读取项目结构、定位源码、检查关键文件，并判断当前证据是否足够回答问题。本项目的目标是把 RAG 能力扩展为工程化 Agent：先查证据，再组织上下文，最后生成可复盘的工程分析报告。
-
-第一个 RAG 项目负责知识库构建、embedding 生成和 Chroma 持久化；当前 Agent 项目负责 LangGraph 工作流、工具编排、防胡编机制、交互页面、历史记录、Markdown 报告和评估体系。两个项目通过外部 Chroma 目录松耦合连接。
+- 扫描项目、搜索代码、读取文件并检索本地知识库。
+- 可选连接外部 Chroma 向量库；不可用时以失败结果隔离并继续降级。
+- 将项目文件、本地知识库、向量知识库和用户补充统一为结构化 Evidence。
+- 对 Evidence 规范化、去重、规则过滤、确定性排序，Prompt 默认只使用 accepted top 8。
+- Evidence 不足时生成澄清问题；LLM 不可用时提供规则型降级回答。
+- 在同一 session 中累计消息、事实、症状、环境、排除原因和待补信息。
+- 将最新完整 State 保存至本地 SQLite，并支持用户显式选择恢复。
+- 记录 workflow、node、tool、LLM、storage 等 TraceEvent，聚合 run/session 指标。
+- 保存 JSONL 历史和 Markdown 运行报告，执行 regression/challenge 离线评测。
 
 ## 技术栈
 
-- Python
-- 推荐 Python 3.10 或 3.11
-- LangGraph
-- LangChain 工具接口
-- Chroma
-- sentence-transformers
-- DeepSeek Chat API
-- Streamlit
-- dotenv
-- Markdown
-
-## 核心功能
-
-- 项目扫描：读取项目结构，理解目录和模块分布。
-- 源码搜索：根据用户问题定位相关源码、配置或文档。
-- 文件读取：读取关键文件内容，为回答提供证据。
-- 本地知识库检索：检索当前项目沉淀的说明、经验和面试材料。
-- 外部 Chroma 检索：读取第一个 RAG 项目的向量知识库。
-- `context_enough` 判断：判断上下文是否足够，决定是否继续检索。
-- `missing_entities` 记录：标记未被证据覆盖的关键实体，降低胡编风险。
-- Streamlit 页面：提供可演示的交互入口。
-- 历史记录保存：保留问题、回答和运行过程，便于复盘。
-- Markdown 报告保存：生成结构化项目分析报告。
-- regression / challenge 评估：验证核心能力稳定性和复杂问题处理能力。
-
-## 项目结构
-
-```text
-agentic_engineering_assistant/
-├── src/                         # Agent 核心逻辑、工具和工作流
-├── docs/                        # 项目总结、面试材料、版本日志、简历描述
-├── tests/                       # regression / challenge 评估入口
-├── streamlit_app.py             # Streamlit 页面入口
-├── requirements.txt             # 运行依赖
-├── requirements-dev.txt         # 开发和测试依赖
-├── .env.example                 # 环境变量示例
-├── .gitignore                   # Git 排除规则
-├── outputs/                     # 历史记录和 Markdown 报告输出
-└── eval_results/                # 评估结果输出
-```
+Python、LangGraph、LangChain、OpenAI 兼容客户端（DeepSeek Chat API）、Streamlit、SQLite、Chroma、Hugging Face embeddings、sentence-transformers、pytest。
 
 ## 系统架构
 
-系统分为四层：
-
-1. 交互层：Streamlit 接收用户问题并展示回答。
-2. 编排层：LangGraph 维护 State，控制节点执行和条件路由。
-3. 工具层：封装项目扫描、源码搜索、文件读取、本地知识库检索和 Chroma 检索。
-4. 生成层：LLM 基于工具证据生成回答，并保存历史记录和 Markdown 报告。
-
-## LangGraph 工作流
-
-工作流围绕 State 运转。State 保存用户问题、历史消息、项目扫描结果、源码搜索结果、文件读取结果、本地知识库检索结果、Chroma 检索结果、`context_enough`、`missing_entities` 和最终回答。
-
-条件边根据 State 决定下一步：如果缺少项目结构，就扫描项目；如果需要代码证据，就搜索源码或读取文件；如果需要背景知识，就检索本地知识库或外部 Chroma；如果 `context_enough` 为真，就进入最终回答和报告生成。
-
-## 工具调用机制
-
-工具节点遵循“先收集证据，再生成回答”的原则。项目扫描提供目录级上下文，源码搜索定位相关文件，文件读取补充代码细节，本地知识库提供项目说明，Chroma 检索补充外部 RAG 知识。LLM 不直接猜测项目事实，而是基于工具返回的上下文生成最终回答。
-
-## 本地知识库与外部 Chroma
-
-本地知识库保存当前 Agent 项目的说明、工程经验、面试材料和可复用背景信息，适合回答架构、设计思路、版本演进和汇报类问题。
-
-外部 Chroma 向量库由第一个 RAG 项目构建。当前 Agent 通过环境变量读取其持久化目录：
-
-```env
-VECTOR_RAG_CHROMA_DIR=../rag_agent_knowledge_assistant/data/chroma
-VECTOR_RAG_COLLECTION_NAME=knowledge_base
+```mermaid
+flowchart TB
+    U[用户] --> CLI[CLI: src.main]
+    U --> UI[Streamlit]
+    CLI --> S[Agent Service]
+    UI --> S
+    S --> G[LangGraph V2 Workflow]
+    G --> T[工程工具执行器]
+    T --> P[项目文件]
+    T --> K[本地知识库]
+    T --> C[可选 Chroma]
+    G --> E[Evidence Pipeline]
+    E --> L[LLM / 规则降级回答]
+    S --> DB[(SQLite sessions.db)]
+    S --> O[Trace 与运行指标]
+    CLI --> R[JSONL / Markdown 报告]
+    UI --> R
 ```
 
-这种设计让第一个 RAG 项目专注知识库构建，当前 Agent 项目专注工具编排和问答生成。没有外部 Chroma 时，当前 Agent 仍可独立运行基础能力。
+核心入口由 `src/agent/service.py` 统一，CLI 和页面不各自实现诊断流程。版本与默认配置分别集中在 `src/core/version.py` 和 `src/core/config.py`。详见 [架构说明](docs/architecture.md)。
 
-## 防胡编机制
+## LangGraph V2 工作流
 
-`context_enough` 用于判断当前证据是否足够回答问题。如果证据不足，Agent 会继续检索、搜索或读取文件，而不是直接输出确定结论。
-
-`missing_entities` 用于记录问题中尚未被证据覆盖的模块、函数、配置项或评估指标。最终回答需要显式说明这些限制，避免把推测写成事实。
-
-## 评估体系
-
-项目包含两类评估：
-
-- regression：25 条，用于核心回归测试，覆盖项目扫描、源码搜索、文件读取、检索和报告保存。
-- challenge：14 条，用于模糊和边界问题测试，覆盖跨模块理解、多工具协作、上下文不足和防胡编场景。
-
-最近一次本地 DeepSeek API 环境评估结果：
-
-- regression：25/25，100.0%
-- challenge：14/14，100.0%
-- overall：39/39，100.0%
-
-常用评估命令：
-
-```bash
-python -m tests.eval_agent --mode regression
-python -m tests.eval_agent --mode challenge
-python -m tests.eval_agent --mode all
+```mermaid
+flowchart LR
+    A[normalize_request] --> B[classify_fault]
+    B --> C[check_information]
+    C -->|信息不足| D[ask_clarification]
+    C -->|可以调查| E[build_investigation_plan]
+    E --> F[execute_investigation]
+    F --> G[evaluate_evidence]
+    G -->|证据不足| D
+    G -->|可回答| H[generate_answer_v2]
+    D --> X((END))
+    H --> X
 ```
 
-具体结果以本地运行 `python -m tests.eval_agent --mode all` 为准。
+调查计划是有限步骤列表，工具调用受默认 8 次预算约束，不是无限自主循环。仓库保留旧图用于显式回滚，但默认入口使用 V2。详见 [工作流说明](docs/workflow.md)。
 
-## 项目演示
+## Evidence 处理链路
 
-Streamlit 页面：
+```mermaid
+flowchart LR
+    A[ToolResult / 用户补充] --> B[Evidence 适配]
+    B --> C[规范化与去重]
+    C --> D[规则过滤]
+    D --> E[accepted / rejected]
+    E --> F[确定性排序与 E1..En]
+    F --> G[accepted top-k]
+    G --> H[回答 Prompt]
+    H --> I[引用一致性校验/离线评测]
+```
 
-![Streamlit 页面](docs/images/streamlit_home.png)
+过滤依据包括空内容、无效来源、工具失败、显式文件匹配、关键词匹配和向量相关度阈值。排序是透明的工程规则，不是语义蕴含模型；rejected Evidence 会保留及记录原因。详见 [Evidence Pipeline](docs/evidence_pipeline.md)。
 
-Agent 回答与证据展示：
+## 多轮会话与 SQLite 恢复
 
-![Agent 回答](docs/images/agent_answer.png)
+```mermaid
+flowchart LR
+    A[新问题] --> B[创建 session / turn]
+    B --> C[运行 V2 工作流]
+    C --> D[追加 assistant message]
+    D --> E[(保存最新完整 State)]
+    E --> F[最近会话列表]
+    F -->|用户显式选择恢复| G[加载兼容 State]
+    G --> H[合并新一轮输入]
+    H --> C
+```
 
-Regression 评估结果：
+默认数据库为 `outputs/sessions/sessions.db`，可用 `AGENT_SESSION_STORE_PATH` 覆盖。系统兼容旧 State schema，并拒绝未知的未来 schema。页面不会自动恢复上次会话；SQLite 也不是分布式或多用户数据库。详见 [多轮会话说明](docs/multiturn_sessions.md)。
 
-![Regression 评估结果](docs/images/eval_regression.png)
+## Trace 与运行指标
 
-Challenge 评估结果：
+每轮运行记录带 `run_id`、`session_id`、`turn_id` 的结构化事件，包含事件类型、名称、状态、时间、耗时、摘要、错误和 metadata。聚合指标包括事件/节点/工具/LLM/storage 数量、成功/空/失败计数、总耗时、最慢事件/工具、错误、警告、重试和 fallback 标志，并提供跨轮 session 汇总。
 
-![Challenge 评估结果](docs/images/eval_challenge.png)
+这是本地运行完成后的内存/State 观测能力，不包含 LangSmith、OpenTelemetry、告警系统或实时流式 Trace。详见 [可观测性说明](docs/observability.md)。
 
-## 输出目录
+## Streamlit 功能
 
-Agent 会保存用户问题、回答内容和生成的 Markdown 报告。历史记录用于回看交互过程，Markdown 报告用于项目汇报、面试展示和评估复盘。
+- 新建会话、提交问题、继续当前多轮会话。
+- 列出最近 20 个 checkpoint，手动恢复或删除会话。
+- 展示回答、调查计划、结构化 Evidence、工具状态和信息完整性。
+- 展示运行/会话指标、节点顺序、工具耗时与 Trace 详情。
+- 保存 SQLite checkpoint、JSONL 历史和 Markdown 报告。
 
-`outputs/` 和 `eval_results/` 是运行产物目录。仓库会保留这些目录结构，但不会上传历史记录、报告文件和评估 JSON；目录中的 `.gitkeep` 只用于在 Git 中保留空目录。
+页面布局没有实时 token 流式输出，也不会在刷新后自动选中旧会话。
 
-## Quick Start
+## 安装与启动
 
-推荐使用 Python 3.10 或 3.11。
+建议使用 Python 3.10 或 3.11。
 
-1. 创建并激活虚拟环境：
-
-```bash
+```powershell
 python -m venv .venv
-```
-
-Windows PowerShell:
-
-```powershell
 .\.venv\Scripts\Activate.ps1
-```
-
-macOS / Linux:
-
-```bash
-source .venv/bin/activate
-```
-
-2. 安装普通运行依赖：
-
-```bash
 pip install -r requirements.txt
-```
-
-3. 复制 `.env.example` 为 `.env`，并填写 `DEEPSEEK_API_KEY`。
-
-Windows PowerShell:
-
-```powershell
+pip install -r requirements-dev.txt
 Copy-Item .env.example .env
 ```
 
-macOS / Linux:
+CLI：
 
-```bash
-cp .env.example .env
-```
-
-4. 如需外部 Chroma 检索，先准备第一个 RAG 项目并构建 `data/chroma`。
-
-5. 启动 Streamlit：
-
-```bash
-streamlit run streamlit_app.py
-```
-
-6. 可选 CLI 入口：
-
-```bash
+```powershell
 python -m src.main
 ```
 
-## 开发与测试依赖
+Streamlit：
 
-普通运行只需要安装主依赖：
-
-```bash
-pip install -r requirements.txt
+```powershell
+streamlit run streamlit_app.py
 ```
 
-如果需要运行单元测试或开发测试，再安装开发依赖：
+没有 `DEEPSEEK_API_KEY` 或 LLM 调用失败时，主流程仍可用规则型回答运行；向量检索依赖可访问的 Chroma 数据与 embedding 模型。
 
-```bash
-pip install -r requirements-dev.txt
+## 环境变量
+
+| 变量 | 用途 | 默认/行为 |
+| --- | --- | --- |
+| `DEEPSEEK_API_KEY` | LLM API key | 缺失时走降级回答 |
+| `DEEPSEEK_BASE_URL` | OpenAI 兼容 API 地址 | `https://api.deepseek.com` |
+| `DEEPSEEK_MODEL` | Chat 模型 | `deepseek-chat` |
+| `VECTOR_RAG_CHROMA_DIR` | Chroma 持久化目录 | 未配置时尝试项目既有候选路径 |
+| `VECTOR_RAG_COLLECTION_NAME` | Chroma collection | 工具按配置解析 |
+| `EMBEDDING_MODEL_NAME` / `EMBEDDING_MODEL` | embedding 模型名 | 支持二者 |
+| `EMBEDDING_MODEL_LOCAL_PATH` | 本地 embedding 路径 | 可选 |
+| `HF_HUB_OFFLINE` | Hugging Face 离线模式 | `.env.example` 为 `1` |
+| `TRANSFORMERS_OFFLINE` | Transformers 离线模式 | `.env.example` 为 `1` |
+| `AGENT_SESSION_STORE_PATH` | Streamlit session SQLite 路径 | 默认 `outputs/sessions/sessions.db` |
+
+## 测试与评测
+
+```powershell
+python -m pytest -q
+python -m tests.eval_agent --mode regression
+python -m tests.eval_agent --mode challenge
 ```
 
-## 示例问题
+当前本地验收记录：
 
-- 这个项目的整体架构是什么？
-- LangGraph 工作流有哪些节点？
-- 当前 Agent 如何决定是否继续调用工具？
-- `context_enough` 和 `missing_entities` 如何避免胡编？
-- 当前项目如何接入第一个 RAG 项目的 Chroma 向量库？
-- regression 和 challenge 评估分别验证什么？
-- 请生成一份适合面试讲解的 Markdown 项目报告。
+- pytest：108 passed
+- regression：25/25
+- challenge：14/14
 
-## 后续优化方向
+这些数字表示仓库当前确定性测试和离线用例通过情况，不代表真实工程场景准确率 100%。评测结果写入 `eval_results/`。
 
-- 增加更细粒度的工具调用轨迹展示。
-- 为最终回答增加更严格的证据引用。
-- 优化 Chroma 检索召回、重排序和阈值策略。
-- 扩展 challenge 评估集，覆盖更多真实工程排障问题。
-- 增强报告模板，支持更多导出格式。
+## 项目目录
+
+```text
+agentic_engineering_assistant/
+├── src/
+│   ├── agent/           # 统一运行与恢复服务
+│   ├── core/            # 应用版本与集中默认配置
+│   ├── evidence/        # 规范化、过滤、排序、引用校验
+│   ├── graph/           # State、V1/V2 节点与 LangGraph
+│   ├── models/          # 诊断、会话、Evidence 数据模型
+│   ├── observability/   # TraceEvent 与指标聚合
+│   ├── retrieval/       # ToolResult 到 Evidence 的适配
+│   ├── storage/         # SQLite session checkpoint
+│   ├── tools/           # 项目、代码、文件、RAG 工具
+│   └── utils/           # JSONL 历史与 Markdown 报告
+├── data/knowledge_base/ # 本地 Markdown 知识库
+├── docs/                # 正式说明与历史升级记录
+├── tests/               # pytest、regression、challenge
+├── outputs/             # sessions、history、reports 运行产物
+├── eval_results/        # 离线评测 JSON
+├── streamlit_app.py     # Streamlit 入口
+├── requirements.txt
+└── requirements-dev.txt
+```
+
+## 已知限制
+
+- 仅面向本地单机运行；没有 FastAPI、Docker 或分布式数据库。
+- 外部 Chroma 的可用性依赖路径、collection、embedding 模型与本地资源匹配。
+- Evidence filtering/ranking 是确定性启发式规则，不是语义蕴含或学习排序模型。
+- 调查计划按有限预算执行，不是开放式自主 ReAct 循环。
+- checkpoint 只保存每个 session 的最新 State；没有自动恢复、版本回滚历史或并发锁增强。
+- Trace 不实时流式传输，也未接入 LangSmith、OpenTelemetry 或长期指标存储。
+- LLM 失败会降级，降级回答的表达能力低于可用 LLM 时。
+
+## 后续扩展方向
+
+可在后续独立版本评估 API 服务、容器化、并发存储、实时事件流、外部可观测平台、学习型 reranker/语义一致性模型、更丰富的报告导出和更大规模人工标注评测集；这些能力当前均未实现。

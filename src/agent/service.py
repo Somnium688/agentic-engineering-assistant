@@ -11,16 +11,18 @@ from src.models.session import (
 from src.storage.session_store import load_session_state, save_session_state
 from src.observability.trace import append_trace_event, fail_event, finish_event, start_event, summarize_trace
 from src.observability.metrics import aggregate_run_metrics, aggregate_session_metrics
+from src.core.config import DEFAULT_MAX_TOOL_CALLS
+from src.core.version import APP_VERSION, STATE_SCHEMA_VERSION
 
 
-SCHEMA_VERSION = "2.3"
+SCHEMA_VERSION = STATE_SCHEMA_VERSION
 
 
 def build_initial_state(
     user_question: str,
     *,
     session_id: str | None = None,
-    max_tool_calls: int = 8,
+    max_tool_calls: int = DEFAULT_MAX_TOOL_CALLS,
 ) -> dict[str, Any]:
     now = datetime.now(timezone.utc).isoformat()
     session_state = create_session_state(user_question, session_id=session_id)
@@ -30,6 +32,7 @@ def build_initial_state(
         "tool_history": [], "matched_files": [], "vector_matched_files": [], "key_entities": [],
         "missing_entities": [], "search_query": "", "query_history": [], "retry_count": 0,
         "max_retry": 2, "context_enough": False, "schema_version": SCHEMA_VERSION,
+        "app_version": APP_VERSION,
         "run_id": str(uuid4()), **session_state,
         "answered_pending_question": "", "turn_context": {},
         "normalized_question": "", "fault_category": "", "symptoms": [], "environment": {},
@@ -54,7 +57,7 @@ def run_diagnosis(
     previous_state: dict[str, Any] | None = None,
     session_id: str | None = None,
     version: str = "v2",
-    max_tool_calls: int = 8,
+    max_tool_calls: int = DEFAULT_MAX_TOOL_CALLS,
     persist: bool = False,
     session_store_path: str | None = None,
 ) -> dict[str, Any]:
@@ -73,7 +76,7 @@ def run_diagnosis(
             confirmed_facts=[user_question.strip()] if answered_pending else None,
         )
         state.update({
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": SCHEMA_VERSION, "app_version": APP_VERSION,
             "task_type": "", "normalized_question": "", "analysis": "", "final_answer": "",
             "missing_entities": [], "search_query": "", "query_history": [], "retry_count": 0,
             "context_enough": False, "missing_information": [], "needs_clarification": False,
@@ -154,7 +157,7 @@ def resume_diagnosis(
     user_input: str,
     *,
     version: str = "v2",
-    max_tool_calls: int = 8,
+    max_tool_calls: int = DEFAULT_MAX_TOOL_CALLS,
     persist: bool = True,
     session_store_path: str | None = None,
 ) -> dict[str, Any]:

@@ -1,104 +1,97 @@
 # 面试演示脚本
 
-## 演示目标
+> 目标：用约 5 分钟展示 Agentic Engineering Assistant 2.3.0 的结构化诊断、Evidence、多轮恢复和可观测评测。
 
-这份脚本用于 3 分钟内展示 Agentic Engineering Assistant 的核心能力：它如何接收工程问题、调用工具收集证据、判断上下文是否足够、生成回答，并保存历史记录和 Markdown 报告。
-
-## 3 分钟演示流程
-
-### 0:00 - 0:30 项目开场
-
-可以这样介绍：
-
-我做的是一个基于 LangGraph 的工程资料智能排障 Agent。它不是普通聊天机器人，而是面向真实代码仓库的工程助手。用户提出问题后，系统会先扫描项目、搜索源码、读取关键文件，再检索本地知识库和可选的外部 Chroma 向量库，最后基于这些证据生成回答和 Markdown 报告。
-
-这个项目主要体现三点：第一，用 LangGraph 管理多步骤 Agent 流程；第二，用工具结果约束 LLM 回答；第三，用 regression 和 challenge 两套评估检查基础能力和边界问题。
-
-### 0:30 - 0:50 启动 Streamlit
-
-在项目根目录执行：
+## 演示前准备
 
 ```bash
 streamlit run streamlit_app.py
 ```
 
-讲解时可以说：
+外部 Chroma 或 LLM 不可用也可以演示降级路径，但应提前说明本地环境状态。
 
-这是项目的主要演示入口。页面左侧有示例问题和最近历史记录，中间区域用于输入工程问题并展示 Agent 的最终回答、核心状态和证据来源。
+## 0:00–0:40 项目定位
 
-### 0:50 - 1:30 输入示例问题
+口述：
 
-推荐输入：
+> 这是一个基于 LangGraph 的本地工程排障 Agent。它不是直接把问题发给 LLM，而是先检查信息、生成 Investigation Plan、执行工程工具，再把结果统一成 Evidence，经过过滤、排序和引用校验后回答；证据不足会进入多轮追问。
+
+展示 README 的总体架构或工作流图，指出 CLI/Streamlit 共用 `src.agent.service`。
+
+## 0:40–2:00 首轮诊断
+
+推荐问题：
 
 ```text
-请帮我解释这个项目中 state.py、nodes.py、workflow.py、main.py 分别负责什么。
+请解释当前项目的 V2 工作流、Evidence pipeline 和 SQLite 会话恢复分别由哪些模块负责。
 ```
 
-讲解时可以说：
+运行后展示：
 
-这个问题会触发代码结构解释类任务。Agent 会读取 LangGraph 相关源码文件，包括 `state.py`、`nodes.py`、`workflow.py` 和 `main.py`。这些文件不是模型凭空猜的，而是通过工具节点读取后写入 State。
+- `investigation_plan`：工具步骤与参数明确，调用受预算限制；
+- `tool_results`：success/empty/failed/skipped 可区分；
+- `evidence`：来源、locator、status、rank score 和 `E1...En`；
+- 最终回答：引用 accepted Evidence，而不是直接复述模型知识。
 
-运行完成后，重点展示页面中的几块信息：
+说明 ToolResult 是执行结果，EvidenceItem 是可用于诊断和引用的数据，两者职责不同。
 
-- `任务类型`：说明系统如何分类用户问题。
-- `context_enough`：说明当前证据是否足够生成回答。
-- `matched_files`：说明回答依据来自哪些文件。
-- `tool_history`：说明 Agent 调用了哪些工具节点。
+## 2:00–3:00 多轮与 SQLite 恢复
 
-### 1:30 - 2:00 查看 Agent 回答和证据
+准备一个会触发澄清的问题，例如：
 
-可以这样讲：
+```text
+我的项目启动失败了，帮我排查。
+```
 
-最终回答会解释每个文件的职责。比如 `state.py` 定义共享 State，`nodes.py` 定义任务分类、工具节点和判断逻辑，`workflow.py` 负责 LangGraph 条件边编排，`main.py` 是 CLI 入口。
+展示 Agent 返回澄清问题和 `awaiting_user_input`。随后补充具体错误，说明系统在同一 session 中新增 turn/run，并累计消息、症状、环境和确认事实。
 
-我会同时打开页面里的“证据来源和执行轨迹”，看 `retrieved_context`、`knowledge_context`、`vector_context`、`tool_history` 和 `matched_files`。这样面试官可以看到回答不是只靠模型记忆，而是带有项目内证据链。
+再演示：
 
-如果没有配置外部 Chroma，`vector_context` 可能显示未调用或无召回，这是正常情况。外部 Chroma 是可选增强能力，不影响项目扫描、源码搜索、文件读取和本地知识库能力。
+1. 页面中新建或完成一个 session；
+2. 从“最近会话”列表选择它；
+3. 点击恢复并继续提问；
+4. 强调 SQLite 保存的是每个 session 最新完整 State，恢复是用户显式操作，不是自动恢复。
 
-### 2:00 - 2:25 查看历史记录和 Markdown 报告
+## 3:00–4:00 Trace 与指标
 
-讲解时可以说：
+打开“运行观测”，展示：
 
-每次运行后，项目会把历史记录写入 `outputs/history/agent_history.jsonl`，并把 Markdown 报告写入 `outputs/reports/`。Streamlit 左侧可以查看最近历史记录，包括用户问题、任务类型、`context_enough`、缺失实体、命中文件和报告路径。
+- 当前 run 和 session totals；
+- 节点执行顺序；
+- 工具调用数量、状态和耗时；
+- LLM fallback、错误与最慢事件；
+- Trace 详情中的 run/session/turn 作用域。
 
-这些运行产物用于本地复盘和演示，但不会上传 GitHub。仓库只保留 `outputs/`、`outputs/history/`、`outputs/reports/` 和 `eval_results/` 的空目录结构，靠 `.gitkeep` 保留目录。
+说明这是本地 TraceEvent、RunMetrics、SessionMetrics，不是 LangSmith 或 OpenTelemetry。
 
-### 2:25 - 3:00 展示评估命令
-
-在终端展示评估入口：
+## 4:00–5:00 自动化验证
 
 ```bash
+python -m pytest -q
 python -m tests.eval_agent --mode regression
 python -m tests.eval_agent --mode challenge
-python -m tests.eval_agent --mode all
 ```
 
-讲解时可以说：
-
-这里我把评估分成两类。`regression` 主要验证基础能力不退化，例如项目扫描、源码搜索、文件读取、检索和报告保存。`challenge` 用来测试更模糊或边界的问题，例如缺失文件、上下文不足、多工具协作和防胡编场景。
-
-评估结果会写入 `eval_results/`。这个目录也是本地运行产物目录，结果 JSON 不上传仓库，但可以在面试或复盘时现场生成。
+当前记录：pytest 108 passed、regression 25/25、challenge 14/14。口述时必须补充：这些是固定本地用例结果，不代表生产真实场景准确率 100%。
 
 ## 备选演示问题
 
-如果想展示依赖排障，可以输入：
+### 缺失文件与 citation 边界
 
 ```text
-运行 python main.py 时报错 ModuleNotFoundError: No module named 'dotenv'，请帮我结合 requirements.txt 和知识库分析原因。
+请分析这个项目的 docker-compose.yml 为什么启动失败。
 ```
 
-这类问题会展示 `requirements.txt`、源码 import 搜索和知识库补充。
+项目没有该文件时，应记录缺失信息或追问，不能假装读取过文件。Evidence validation 可检查无 accepted Evidence 时的强结论风险。
 
-如果想展示防胡编机制，可以输入：
+### 外部向量资料
 
 ```text
-请帮我分析这个项目中的 docker-compose.yml 为什么启动失败。
+请从向量知识库中查找 wifi.sbx 相关工程线索。
 ```
 
-当前项目没有 `docker-compose.yml` 时，Agent 应该把它标记到 `missing_entities`，并说明不能直接分析不存在的文件内容。这能展示 `context_enough` 和 `missing_entities` 的作用。
+有 Chroma 时展示 vector Evidence 和 relevance；不可用时展示 failed ToolResult 如何被隔离，其他证据链仍可继续。
 
-## 结尾总结
+## 结束语
 
-可以这样收尾：
-
-这个项目的重点不是只调用一次 LLM，而是把工程问题拆成可控流程：先分类，再用工具收集证据，然后判断上下文是否足够，最后生成带证据边界的回答和报告。通过 Streamlit、历史记录、Markdown 报告和评估脚本，项目既能运行演示，也能用于复盘和面试展示。
+> 项目的重点是形成工程闭环：LangGraph 负责可控流程，Investigation Plan 和 ToolResult 负责执行，Evidence pipeline 负责事实边界，多轮 SQLite 负责连续诊断，Trace 和评测负责复盘与回归。当前仍是本地单机系统，没有 FastAPI、Docker、分布式存储或实时流式 Trace。
