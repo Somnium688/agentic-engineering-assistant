@@ -35,6 +35,7 @@ def app(tmp_path: Path, monkeypatch) -> tuple[AppTest, Path]:
 def _submit(at: AppTest, text: str) -> AppTest:
     at.chat_input[0].set_value(text).run()
     assert not at.exception
+    assert at.session_state["analysis_running"] is False
     return at
 
 
@@ -70,6 +71,7 @@ def test_restore_displays_all_messages_and_delete_returns_to_new_session(app) ->
     session_id = at.session_state["current_session_id"]
     _button(at, "新建会话").click().run()
     assert at.session_state["current_session_id"] is None
+    assert at.session_state["analysis_running"] is False
 
     at.selectbox[0].select(session_id).run()
     _button(at, "恢复会话").click().run()
