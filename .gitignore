@@ -2,6 +2,8 @@
 .venv/
 venv/
 env/
+
+# Runtime artifacts
 outputs/*
 !outputs/.gitkeep
 !outputs/history/
@@ -10,13 +12,27 @@ outputs/history/*
 !outputs/reports/
 outputs/reports/*
 !outputs/reports/.gitkeep
+logs/
+*.log
 
 eval_results/*
 !eval_results/.gitkeep
-__pycache__/
+
+# Python and test caches
+**/__pycache__/
 *.pyc
 .pytest_cache/
-*.log
+.coverage
+coverage.xml
+htmlcov/
+
+# Temporary files
+*.tmp
+*.temp
+tmp/
+temp/
+
+# Local vector stores and editor files
 data/chroma/
 chroma_db/
 .DS_Store
