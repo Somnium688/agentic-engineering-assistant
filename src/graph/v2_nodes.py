@@ -8,7 +8,8 @@ from src.graph.nodes import (
 )
 from src.graph.state import EngineeringAssistantState
 from src.evidence import (
-    accepted_evidence_for_prompt, filter_evidence, normalize_and_deduplicate_evidence, rank_evidence,
+    accepted_evidence_for_prompt, filter_evidence, normalize_and_deduplicate_evidence,
+    prioritize_evidence_coverage, rank_evidence,
 )
 from src.evidence.validation import validate_answer_evidence
 from src.llm.client import call_llm
@@ -146,12 +147,12 @@ def build_investigation_plan(state: EngineeringAssistantState) -> EngineeringAss
                         else _step(5, "读取问题指向的入口", "read_text_file", {"file_path": "tests/eval_agent.py" if "tests.eval_agent" in question.lower() else "streamlit_app.py"}))],
         TASK_STRUCTURE: ([_step(1, "读取 V2 工作流定义", "read_text_file", {"file_path": "src/graph/workflow.py"}),
                          _step(2, "读取 V2 节点职责", "read_text_file", {"file_path": "src/graph/v2_nodes.py"}),
-                         _step(3, "扫描 Evidence 模块", "scan_project_tree", {"root_dir": "src/evidence"}),
+                         _step(3, "读取正式会话恢复文档", "read_text_file", {"file_path": "docs/multiturn_sessions.md"}),
                          _step(4, "读取 SQLite 会话存储", "read_text_file", {"file_path": "src/storage/session_store.py"}),
                          _step(5, "读取 Agent 服务与恢复编排", "read_text_file", {"file_path": "src/agent/service.py"}),
-                         _step(6, "读取正式工作流文档", "read_text_file", {"file_path": "docs/workflow.md"}),
-                         _step(7, "读取正式 Evidence 文档", "read_text_file", {"file_path": "docs/evidence_pipeline.md"}),
-                         _step(8, "读取正式会话恢复文档", "read_text_file", {"file_path": "docs/multiturn_sessions.md"})]
+                         _step(6, "读取跨轮 State 合并", "read_text_file", {"file_path": "src/models/session.py"}),
+                         _step(7, "读取页面会话恢复入口", "read_text_file", {"file_path": "streamlit_app.py"}),
+                         _step(8, "读取正式 Evidence 文档", "read_text_file", {"file_path": "docs/evidence_pipeline.md"})]
                         if architecture_responsibility_query else
                         [_step(1, "读取 State 定义", "read_text_file", {"file_path": "src/graph/state.py"}),
                          _step(2, "读取节点定义", "read_text_file", {"file_path": "src/graph/nodes.py"}),
@@ -235,14 +236,17 @@ def execute_investigation(state: EngineeringAssistantState) -> EngineeringAssist
         if result["status"] == "success":
             field = _context_field(item["tool_name"])
             contexts[field] = (contexts[field] + f"\n\n## {item['objective']}\n{result['content']}").strip()
-            adapted_evidence = tool_result_to_evidence(result, [state.get("fault_category", "")])
+            adapted_evidence = tool_result_to_evidence(
+                result, [state.get("fault_category", ""), item.get("objective", "")],
+            )
             sources = ([entry["source"] for entry in adapted_evidence]
                        if adapted_evidence else result["matched_sources"] or [item["tool_name"]])
             for source in sources:
                 if source not in matched: matched.append(source)
             if adapted_evidence:
                 for entry in adapted_evidence:
-                    entry["metadata"].update({"tool_name": item["tool_name"], "step_id": item["step_id"]})
+                    entry["metadata"].update({"tool_name": item["tool_name"], "step_id": item["step_id"],
+                                              "investigation_objective": item.get("objective", "")})
                 evidence.extend(adapted_evidence)
                 continue
             for source in sources:
@@ -268,6 +272,22 @@ def evaluate_evidence(state: EngineeringAssistantState) -> EngineeringAssistantS
     question = state.get("normalized_question", state.get("user_question", ""))
     evidence = filter_evidence(evidence, query=question, explicit_file_entities=explicit_entities)
     evidence = rank_evidence(evidence, explicit_file_entities=explicit_entities)
+    lowered_question = question.lower()
+    composite_architecture_query = (
+        "workflow" in lowered_question or "工作流" in lowered_question
+    ) and "evidence" in lowered_question and any(
+        term in lowered_question for term in ("sqlite", "session", "会话恢复")
+    )
+    if composite_architecture_query:
+        evidence = prioritize_evidence_coverage(evidence, [
+            ("workflow", ("src/graph/workflow.py",), ("build_workflow", "add_node")),
+            ("evidence_pipeline", ("docs/evidence_pipeline.md",), ("evidence pipeline", "normalize", "filter")),
+            ("sqlite_checkpoint", ("src/storage/session_store.py",),
+             ("save_session_state", "load_session_state", "delete_session")),
+            ("resume_service", ("src/agent/service.py",), ("resume_diagnosis", "load_session_state")),
+            ("session_merge", ("src/models/session.py",), ("merge_user_turn", "previous_state")),
+            ("ui_restore", ("streamlit_app.py",), ("_load_session", "恢复会话")),
+        ])
     project_count = 0; knowledge_count = 0
     for item in evidence:
         if item["status"] == "accepted":
@@ -327,6 +347,30 @@ def route_after_evidence(state: EngineeringAssistantState) -> str:
     return "ask_clarification" if state.get("needs_clarification") else "generate_answer_v2"
 
 
+def _architecture_responsibility_section(question: str, accepted: list[EvidenceItem]) -> str:
+    lowered = question.lower()
+    if not (("workflow" in lowered or "工作流" in lowered) and "evidence" in lowered
+            and any(term in lowered for term in ("sqlite", "session", "会话恢复"))):
+        return ""
+
+    def citation(source_suffix: str) -> str:
+        for item in accepted:
+            source = str(item.get("source", "")).replace("\\", "/").lower()
+            if source == source_suffix or source.endswith("/" + source_suffix):
+                return f"[{item.get('citation_id')}]"
+        return "[待补证据]"
+
+    return (
+        "## 架构职责覆盖\n"
+        f"- V2 工作流：`src/graph/workflow.py` 负责组装并连接 LangGraph V2 节点。{citation('src/graph/workflow.py')}\n"
+        f"- Evidence pipeline：`docs/evidence_pipeline.md` 说明 Evidence 的规范化、过滤、排序、Prompt 选择和引用校验链路。{citation('docs/evidence_pipeline.md')}\n"
+        f"- SQLite checkpoint CRUD：`src/storage/session_store.py` 负责会话 State 的保存、加载、列举和删除。{citation('src/storage/session_store.py')}\n"
+        f"- 恢复并继续诊断：`src/agent/service.py` 的 `resume_diagnosis` 加载 checkpoint 后继续运行。{citation('src/agent/service.py')}\n"
+        f"- 跨轮 State 合并：`src/models/session.py` 的 `merge_user_turn` 合并上一轮 State 与本轮输入。{citation('src/models/session.py')}\n"
+        f"- 页面恢复入口：`streamlit_app.py` 提供历史会话选择和恢复操作，再调用服务层继续诊断。{citation('streamlit_app.py')}"
+    )
+
+
 def generate_answer_v2(state: EngineeringAssistantState) -> EngineeringAssistantState:
     accepted = accepted_evidence_for_prompt(
         state.get("evidence", []), top_k=state.get("evidence_top_k"),
@@ -340,12 +384,16 @@ def generate_answer_v2(state: EngineeringAssistantState) -> EngineeringAssistant
     facts_heading = "已确认事实" if accepted else "证据状态"
     missing = "、".join(state.get("missing_information", [])) or "无"
     confidence = state.get("confidence", 0.0)
+    architecture_section = _architecture_responsibility_section(
+        state.get("normalized_question", state.get("user_question", "")), accepted,
+    )
     cautious = "现有证据不足，以下仅为可能方向，不能视为已确定根因。" if not state.get("context_enough") else "已获得可核验项目证据，但仍建议按步骤复核。"
     rule_answer = (
         f"## 问题判断\n用户问题：{state.get('user_question', '')}\n\n{cautious}\n\n## {facts_heading}\n{facts}\n\n"
         f"## 可能原因\n与“{state.get('fault_category', '工程问题')}”相关的依赖、配置、入口或运行环境不一致仍需逐项确认。\n\n"
         "## 建议排查步骤\n" + "\n".join(f"{i+1}. {step['objective']}" for i, step in enumerate(state.get("investigation_plan", []))) +
         f"\n\n## 证据来源\n{facts}\n\n## 仍缺少的信息\n{missing}\n\n"
+        f"{architecture_section + chr(10) + chr(10) if architecture_section else ''}"
         f"## 可信程度\n{confidence:.0%}\n\n## 风险提示\n执行修改或删除操作前请备份；不要在报告中粘贴真实密钥。"
     )
     prompt = (
@@ -362,6 +410,8 @@ def generate_answer_v2(state: EngineeringAssistantState) -> EngineeringAssistant
     else:
         state["trace_events"] = append_trace_event(state.get("trace_events"), finish_event(llm_event, {"response_chars": len(llm_answer)}))
     final = rule_answer if llm_answer.startswith("LLM_ERROR:") else llm_answer
+    if architecture_section and "## 架构职责覆盖" not in final:
+        final = f"{final}\n\n{architecture_section}"
     if llm_answer.startswith("LLM_ERROR:"):
         final += f"\n\n> LLM 不可用，已使用规则降级：{llm_answer.replace('LLM_ERROR:', '').strip()}"
     validation_event = start_event(

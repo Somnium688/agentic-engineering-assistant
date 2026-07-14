@@ -51,15 +51,15 @@ def test_new_session_first_question_second_turn_and_session_id_stays_same(app) -
     session_id = at.session_state["current_session_id"]
     assert session_id
     assert at.session_state["current_state"]["turn_index"] == 1
-    assert any("等待你的补充信息" in warning.value for warning in at.warning)
-    assert any("请补充 Python 版本" in info.value for info in at.info)
+    assert sum("需要补充信息" in warning.value for warning in at.warning) == 1
+    assert any("Python 版本" in item.value for item in at.markdown)
     assert len(list_sessions(db_path=db)) == 1
 
     _submit(at, "Python 3.11")
     assert at.session_state["current_session_id"] == session_id
     assert at.session_state["current_state"]["turn_index"] == 2
-    assert any("运行数：2" in item.value for item in at.markdown)
-    assert any(expander.label == "运行观测" for expander in at.expander)
+    assert any("运行次数：2" in item.value for item in at.markdown)
+    assert any(tab.label == "运行观测" for tab in at.tabs)
     assert [message["role"] for message in load_session_state(session_id, db)["messages"]] == [
         "user", "assistant", "user", "assistant",
     ]
@@ -78,10 +78,13 @@ def test_restore_displays_all_messages_and_delete_returns_to_new_session(app) ->
     assert at.session_state["current_session_id"] == session_id
     contents = [message.markdown[0].value for message in at.chat_message]
     assert "会话一" in contents
-    assert "请补充 Python 版本。" in contents
+    assert sum("需要补充信息" in warning.value for warning in at.warning) == 1
+    assert any("Python 版本" in item.value for item in at.markdown)
 
     at.selectbox[0].select(session_id).run()
     _button(at, "删除会话").click().run()
+    assert _button(at, "确认删除")
+    _button(at, "确认删除").click().run()
     assert at.session_state["current_session_id"] is None
     assert list_sessions(db_path=db) == []
 
@@ -123,6 +126,7 @@ def test_full_refresh_restore_fourth_turn_second_session_and_delete_flow(app) ->
     assert second_id != first_id
     refreshed.selectbox[0].select(first_id).run()
     _button(refreshed, "删除会话").click().run()
+    _button(refreshed, "确认删除").click().run()
 
     assert refreshed.session_state["current_session_id"] == second_id
     assert load_session_state(second_id, db)["messages"][0]["content"] == "第二个独立问题"

@@ -64,9 +64,9 @@ def test_project_architecture_classification_and_targeted_plan() -> None:
     serialized = repr(parameters).lower()
 
     for path in (
-        "src/graph/workflow.py", "src/graph/v2_nodes.py", "src/evidence",
-        "src/storage/session_store.py", "src/agent/service.py", "docs/workflow.md",
-        "docs/evidence_pipeline.md", "docs/multiturn_sessions.md",
+        "src/graph/workflow.py", "src/graph/v2_nodes.py",
+        "src/storage/session_store.py", "src/agent/service.py", "src/models/session.py",
+        "streamlit_app.py", "docs/evidence_pipeline.md", "docs/multiturn_sessions.md",
     ):
         assert path in serialized
     assert "requirements.txt" not in serialized

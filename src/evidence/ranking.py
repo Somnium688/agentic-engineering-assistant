@@ -99,3 +99,39 @@ def accepted_evidence_for_prompt(
     """Select accepted evidence from an already ranked list without mutating State."""
     limit = config.prompt_top_k if top_k is None else max(0, top_k)
     return [item for item in items if item.get("status") == "accepted"][:limit]
+
+
+def prioritize_evidence_coverage(
+    items: list[EvidenceItem],
+    coverage: list[tuple[str, tuple[str, ...], tuple[str, ...]]],
+) -> list[EvidenceItem]:
+    """Move one best accepted item per coverage slot forward without changing the list size."""
+    accepted = [deepcopy(item) for item in items if item.get("status") == "accepted"]
+    remainder = [deepcopy(item) for item in items if item.get("status") != "accepted"]
+    selected: list[EvidenceItem] = []
+    selected_indexes: set[int] = set()
+    for topic, source_suffixes, preferred_terms in coverage:
+        candidates: list[tuple[int, int, EvidenceItem]] = []
+        for index, item in enumerate(accepted):
+            if index in selected_indexes:
+                continue
+            source = normalize_source(item.get("source", ""))
+            if not any(source == suffix or source.endswith("/" + suffix) for suffix in source_suffixes):
+                continue
+            searchable = normalize_content(item.get("content", ""))
+            term_hits = sum(normalize_content(term) in searchable for term in preferred_terms)
+            candidates.append((term_hits, -index, item))
+        if not candidates:
+            continue
+        best = max(candidates, key=lambda value: value[:2])
+        chosen_index = -best[1]
+        chosen = best[2]
+        metadata = dict(chosen.get("metadata", {}))
+        metadata["coverage_topic"] = topic
+        chosen["metadata"] = metadata
+        selected.append(chosen)
+        selected_indexes.add(chosen_index)
+    ordered = [*selected, *(item for index, item in enumerate(accepted) if index not in selected_indexes), *remainder]
+    for index, item in enumerate(ordered, start=1):
+        item["citation_id"] = f"E{index}"
+    return ordered

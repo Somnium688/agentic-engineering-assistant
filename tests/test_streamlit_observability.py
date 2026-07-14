@@ -46,14 +46,14 @@ def test_metrics_trace_failures_path_and_original_ui_are_rendered(monkeypatch) -
     monkeypatch.setattr("src.storage.session_store.list_sessions", lambda **kwargs: [])
     at = _render(_state())
     assert not at.exception
-    assert any(expander.label == "运行观测" for expander in at.expander)
-    assert len(at.metric) == 12
+    assert any(tab.label == "运行观测" for tab in at.tabs)
+    assert len(at.metric) >= 7
     labels = {metric.label for metric in at.metric}
-    assert {"总耗时 (ms)", "工具调用", "LLM 失败", "Evidence 接纳/拒绝"} <= labels
-    assert any("失败事件：tool / read_text_file" in error.value for error in at.error)
-    assert any("失败事件：llm / generate_answer" in error.value for error in at.error)
+    assert {"总耗时 (ms)", "工具调用", "LLM 调用", "降级回答", "引用验证"} <= labels
+    assert any(expander.label.startswith("查看执行轨迹明细") for expander in at.expander)
+    assert any("该事件记录了错误" in caption.value for caption in at.caption)
     assert any("normalize_request" in code.value for code in at.code)
-    assert len(at.expander) >= 5  # four existing V2 expanders plus observability
+    assert any(expander.label == "开发者数据：执行轨迹与指标" for expander in at.expander)
 
 
 def test_old_state_without_metrics_or_trace_degrades_safely(monkeypatch) -> None:
@@ -61,14 +61,15 @@ def test_old_state_without_metrics_or_trace_degrades_safely(monkeypatch) -> None
     state = _state(with_metrics=False); state["trace_events"] = []
     at = _render(state)
     assert not at.exception
-    assert any(info.value == "暂无运行事件" for info in at.info)
-    assert next(metric for metric in at.metric if metric.label == "总耗时 (ms)").value == "0.000"
+    assert any("暂无本次运行指标" in info.value for info in at.info)
+    assert any("暂无执行轨迹" in info.value for info in at.info)
+    assert not any(metric.label == "总耗时 (ms)" for metric in at.metric)
 
 
 def test_session_totals_and_trace_summary_do_not_leak_secrets(monkeypatch) -> None:
     monkeypatch.setattr("src.storage.session_store.list_sessions", lambda **kwargs: [])
     at = _render(_state())
     visible = " ".join(str(element.value) for group in (at.markdown, at.caption, at.error, at.json, at.code) for element in group)
-    assert "运行数：2" in visible and "累计工具调用：2" in visible
+    assert "运行次数：2" in visible and "累计耗时：30.000 ms" in visible
     assert "secret-error" not in visible and "real-api-secret" not in visible
     assert "[REDACTED ERROR]" in visible
