@@ -53,7 +53,7 @@ def test_metrics_trace_failures_path_and_original_ui_are_rendered(monkeypatch) -
     assert any(expander.label.startswith("查看执行轨迹明细") for expander in at.expander)
     assert any("该事件记录了错误" in caption.value for caption in at.caption)
     assert any("normalize_request" in code.value for code in at.code)
-    assert any(expander.label == "开发者数据：执行轨迹与指标" for expander in at.expander)
+    assert any(expander.label == "开发者数据（调试）· 执行轨迹与指标" for expander in at.expander)
 
 
 def test_old_state_without_metrics_or_trace_degrades_safely(monkeypatch) -> None:

@@ -55,12 +55,12 @@ def test_v2_summaries_sections_statuses_raw_data_and_redaction(monkeypatch) -> N
 
     assert [tab.label for tab in at.tabs] == ["诊断详情", "证据与工具", "运行观测"]
     labels = {item.label for item in at.expander}
-    assert {"开发者数据：计划与信息完整性", "开发者数据：证据与工具执行结果",
-            "开发者数据：执行轨迹与指标"} <= labels
+    assert {"开发者数据（调试）· 调查计划与信息完整性", "开发者数据（调试）· 证据与工具执行结果",
+            "开发者数据（调试）· 执行轨迹与指标"} <= labels
     visible = _visible(at)
     assert "step_1" in visible and "读取项目配置" in visible and "read_text_file" in visible
     assert "已采纳证据：1 条" in visible and "已拒绝证据：1 条" in visible
-    assert "E1" in visible and "lines:1-4" in visible and "排序分：125.0" in visible
+    assert "E1" in visible and "lines:1-4" in visible and '"rank_score": 125.0' in visible
     assert "E2" in visible and "below_threshold" in visible
     assert all(status in visible for status in ("成功", "无结果", "已跳过", "失败"))
     assert "sufficient_project_evidence" in visible and "permission_error" in visible

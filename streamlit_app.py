@@ -1,5 +1,7 @@
 import os
 import re
+from datetime import datetime
+from html import unescape
 from pathlib import Path
 
 import streamlit as st
@@ -46,10 +48,16 @@ def _queue_example_question(question: str) -> None:
 
 
 def _session_label(row: dict) -> str:
-    title = _safe_text(row.get("first_question") or "未命名会话", max_length=22)
+    title = _safe_text(row.get("first_question") or "未命名会话", max_length=16)
     updated = str(row.get("updated_at", ""))
-    time_text = updated[11:16] if len(updated) >= 16 else "--:--"
-    return f"{title} · 第{row.get('turn_index', 0)}轮 · {time_text}"
+    try:
+        updated_at = datetime.fromisoformat(updated.replace("Z", "+00:00"))
+        local_updated = updated_at.astimezone() if updated_at.tzinfo else updated_at
+        local_now = datetime.now().astimezone()
+        timestamp = local_updated.strftime("%H:%M") if local_updated.date() == local_now.date() else local_updated.strftime("%m-%d %H:%M")
+    except (TypeError, ValueError):
+        timestamp = "--:--"
+    return f"{title} · 第{row.get('turn_index', 0)}轮 · {timestamp}"
 
 
 def _first_user_question(state: object) -> str:
@@ -196,6 +204,32 @@ def _safe_text(value: object, *, max_length: int = 240) -> str:
     return summarize(text, max_length=max_length)
 
 
+_MARKDOWN_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_HTML_TAG = re.compile(r"<[^>]+>")
+_TABLE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$")
+
+
+def _plain_text_summary(value: object, *, max_length: int = 320) -> str:
+    """Return a redacted, non-Markdown summary for compact evidence cards."""
+    lines: list[str] = []
+    for raw_line in str(value or "").splitlines():
+        stripped = raw_line.strip()
+        if re.match(r"^(?:```|~~~)", stripped) or _TABLE_SEPARATOR.match(stripped):
+            continue
+        if stripped.lower() in {"mermaid", "markdown", "html"}:
+            continue
+        text = unescape(_HTML_TAG.sub(" ", raw_line))
+        text = _MARKDOWN_LINK.sub(r"\1", text)
+        text = re.sub(r"^\s*(?:#{1,6}|>+)\s*", "", text)
+        text = re.sub(r"^\s*(?:[-+*]|\d+[.)])\s+", "", text)
+        text = text.replace("|", " ")
+        text = re.sub(r"[*_~`]", "", text)
+        text = re.sub(r"\s+", " ", text).strip()
+        if text:
+            lines.append(text)
+    return _safe_text(" ".join(lines) or "暂无内容", max_length=max_length)
+
+
 def _safe_display(value: object, *, max_text: int = 2000, parent_key: str = "") -> object:
     if isinstance(value, dict):
         result = {}
@@ -229,6 +263,21 @@ def _status_label(status: object) -> str:
     }.get(normalized, f"状态：{_safe_text(normalized, max_length=30)}")
 
 
+def _plan_target(item: dict) -> str:
+    parameters = item.get("parameters", {}) if isinstance(item.get("parameters"), dict) else {}
+    candidates = (
+        item.get("target_file"), item.get("target_files"), parameters.get("file_path"),
+        parameters.get("file_paths"), parameters.get("path"), parameters.get("paths"),
+        parameters.get("directory"), parameters.get("root"),
+    )
+    for candidate in candidates:
+        if isinstance(candidate, (list, tuple)) and candidate:
+            return _safe_text("、".join(str(value) for value in candidate), max_length=180)
+        if candidate:
+            return _safe_text(candidate, max_length=180)
+    return "未指定"
+
+
 def _render_plan_summary(plan: object) -> None:
     items = plan if isinstance(plan, list) else []
     if not items:
@@ -236,13 +285,23 @@ def _render_plan_summary(plan: object) -> None:
         return
     for index, raw in enumerate(items, 1):
         item = raw if isinstance(raw, dict) else {}
+        step_id = _safe_text(item.get("step_id") or item.get("step") or f"step_{index}", max_length=60)
+        objective = _safe_text(item.get("objective") or "未提供目标", max_length=140)
+        parameters = item.get("parameters", {}) if isinstance(item.get("parameters"), dict) else {}
+        result = {
+            key: value for key, value in item.items()
+            if key not in {"step_id", "step", "objective", "tool_name", "status", "parameters", "target_file", "target_files"}
+        }
         with st.container(border=True):
-            st.markdown(f"**{_safe_text(item.get('step_id') or f'step_{index}', max_length=60)} · "
-                        f"{_safe_text(item.get('objective') or '未提供目标', max_length=120)}**")
-            st.caption(f"工具：{_safe_text(item.get('tool_name') or 'unknown', max_length=80)} ｜ "
-                       f"状态：{_status_label(item.get('status'))}")
-            summary = _safe_text(item.get("result_summary") or "暂无结果摘要", max_length=240)
-            st.write(summary)
+            st.markdown(f"**步骤：{step_id}**")
+            st.caption(f"目标：{objective}")
+            st.caption(
+                f"工具：{_safe_text(item.get('tool_name') or 'unknown', max_length=80)} ｜ "
+                f"目标文件：{_plan_target(item)} ｜ 状态：{_status_label(item.get('status'))}"
+            )
+            with st.expander(f"查看步骤详情 · {step_id}", expanded=False):
+                st.caption("仅用于查看参数字典与完整执行结果。")
+                st.json(_safe_display({"parameters": parameters, "result": result}))
 
 
 def _render_evidence_group(title: str, items: list[dict]) -> None:
@@ -256,19 +315,20 @@ def _render_evidence_group(title: str, items: list[dict]) -> None:
         with st.container(border=True):
             st.markdown(f"**{citation} · {_status_label(status)}**")
             st.caption(
-                f"类型：{_safe_text(item.get('source_type') or 'unknown', max_length=40)} ｜ "
                 f"来源：{_safe_text(item.get('source') or 'unknown', max_length=140)} ｜ "
                 f"定位：{_safe_text(item.get('locator') or '无', max_length=80)}"
             )
-            st.write(_safe_text(item.get("content") or "暂无内容", max_length=360))
+            st.text(_plain_text_summary(item.get("content"), max_length=320))
             relevance = item.get("relevance")
             rank_score = item.get("rank_score", metadata.get("rank_score"))
-            st.caption(f"相关度：{relevance if relevance is not None else 'N/A'} ｜ "
-                       f"排序分：{rank_score if rank_score is not None else 'N/A'}")
-            if str(status).lower() == "rejected":
-                reasons = metadata.get("rejection_reasons", [])
-                reason_text = "、".join(_safe_text(reason, max_length=100) for reason in reasons) if isinstance(reasons, list) else _safe_text(reasons)
-                st.caption(f"拒绝原因：{reason_text or '未提供'}")
+            with st.expander(f"更多信息 · {citation}", expanded=False):
+                st.caption("相关度、排序分和 metadata 仅用于调试与排序核验。")
+                st.json(_safe_display({
+                    "source_type": item.get("source_type"),
+                    "relevance": relevance,
+                    "rank_score": rank_score,
+                    "metadata": metadata,
+                }))
 
 
 def _tool_error_or_skip(item: dict) -> str:
@@ -329,22 +389,26 @@ def _render_v2_details(state: dict) -> None:
     other = [item for item in evidence_items if item.get("status") not in {"accepted", "rejected"}]
     with st.expander("V2 调查计划", expanded=False):
         _render_plan_summary(plan)
-    with st.expander("V2 调查计划 · 查看原始数据", expanded=False):
+    with st.expander("开发者数据（调试）· V2 调查计划", expanded=False):
+        st.caption("仅用于调试，展示经过脱敏处理的原始结构化数据。")
         st.json(_safe_display(plan))
     with st.expander("V2 结构化证据", expanded=False):
         _render_evidence_group("Accepted Evidence", accepted)
         _render_evidence_group("Rejected Evidence", rejected)
         if other:
             _render_evidence_group("Unreviewed Evidence", other)
-    with st.expander("V2 结构化证据 · 查看原始数据", expanded=False):
+    with st.expander("开发者数据（调试）· V2 结构化证据", expanded=False):
+        st.caption("仅用于调试，展示经过脱敏处理的原始结构化数据。")
         st.json(_safe_display(evidence))
     with st.expander("V2 工具执行状态", expanded=False):
         _render_tool_summary(tools)
-    with st.expander("V2 工具执行状态 · 查看原始数据", expanded=False):
+    with st.expander("开发者数据（调试）· V2 工具执行结果", expanded=False):
+        st.caption("仅用于调试，展示经过脱敏处理的原始结构化数据。")
         st.json(_safe_display(tools))
     with st.expander("V2 信息完整性", expanded=False):
         _render_information_summary(state)
-    with st.expander("V2 信息完整性 · 查看原始数据", expanded=False):
+    with st.expander("开发者数据（调试）· V2 信息完整性", expanded=False):
+        st.caption("仅用于调试，展示经过脱敏处理的原始结构化数据。")
         st.json(_safe_display({
             "needs_clarification": state.get("needs_clarification", False),
             "clarification_question": state.get("clarification_question", ""),
@@ -482,7 +546,8 @@ def _render_diagnostic_tab(state: dict) -> None:
     _render_fact_list("已排除原因", state.get("eliminated_causes"))
     _render_fact_list("用户操作", state.get("user_actions"))
 
-    with st.expander("开发者数据：计划与信息完整性", expanded=False):
+    with st.expander("开发者数据（调试）· 调查计划与信息完整性", expanded=False):
+        st.caption("仅用于调试，展示经过脱敏处理的原始计划与信息完整性数据。")
         st.json(_safe_display({
             "investigation_plan": state.get("investigation_plan", []),
             "needs_clarification": state.get("needs_clarification", False),
@@ -571,7 +636,8 @@ def _render_evidence_tool_tab(state: dict) -> None:
         with st.expander(f"查看全部工具调用（{len(tools)}）", expanded=False):
             _render_tool_summary(tools)
 
-    with st.expander("开发者数据：证据与工具执行结果", expanded=False):
+    with st.expander("开发者数据（调试）· 证据与工具执行结果", expanded=False):
+        st.caption("仅用于调试，展示经过脱敏处理的完整证据与工具执行数据。")
         st.json(_safe_display({"evidence": evidence, "tool_results": tools}))
 
 
@@ -644,7 +710,8 @@ def _render_observability_tab(state: dict) -> None:
                        f"工具 {item.get('tool_call_count', 0)}，LLM {item.get('llm_call_count', 0)}，"
                        f"错误 {item.get('error_count', 0)}")
 
-    with st.expander("开发者数据：执行轨迹与指标", expanded=False):
+    with st.expander("开发者数据（调试）· 执行轨迹与指标", expanded=False):
+        st.caption("仅用于调试，展示经过脱敏处理的执行轨迹与运行指标。")
         st.json(_safe_display({
             "run_metrics": metrics, "session_metrics": session, "trace_events": events,
         }))

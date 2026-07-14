@@ -110,8 +110,8 @@ def test_tabs_diagnostic_fields_evidence_density_tools_and_observability(monkeyp
     assert "查看全部工具调用（5）" in expanders
     assert any(label.startswith("查看执行轨迹明细") for label in expanders)
     assert "查看当前会话运行历史（1）" in expanders
-    assert {"开发者数据：计划与信息完整性", "开发者数据：证据与工具执行结果",
-            "开发者数据：执行轨迹与指标"} <= set(expanders)
+    assert {"开发者数据（调试）· 调查计划与信息完整性", "开发者数据（调试）· 证据与工具执行结果",
+            "开发者数据（调试）· 执行轨迹与指标"} <= set(expanders)
 
     priority_captions = [item.value for item in at.caption if "默认重点：" in item.value]
     assert len(priority_captions) == 1
